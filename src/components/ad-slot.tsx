@@ -64,11 +64,15 @@ export function AdSlot({ placement, slotId, className = "" }: AdSlotProps) {
     );
   }
 
-  if (siteConfig.adsenseClientId) {
+  const cleanClient = siteConfig.adsenseClientId.startsWith("ca-pub-") ? siteConfig.adsenseClientId : "";
+  const slotNumber = slotId || siteConfig.adsenseSlots?.[placement] || "";
+
+  // إذا كان لدينا رقم وحدة إعلانية يدوية نضع وحدتها في مكانها، وإن تركتها فارغة فالـ«إعلانات التلقائية» من AdSense تتكفل بتوزيع الإعلانات
+  if (cleanClient && slotNumber.replace(/\D/g, "").length >= 8) {
     return (
       <aside aria-label="إعلانات" className={`my-4 ${className}`}>
         <p className="mb-1 text-left text-[11px] text-slate-400">إعلان</p>
-        <AdsenseUnit clientId={siteConfig.adsenseClientId} slotId={slotId} />
+        <AdsenseUnit clientId={cleanClient} slotId={slotNumber} />
       </aside>
     );
   }

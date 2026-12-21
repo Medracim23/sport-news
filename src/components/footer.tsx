@@ -84,7 +84,7 @@ export function Footer() {
               >
                 اكتشف باقات الرعاية
               </Link>
-              {siteConfig.email && (
+              {siteConfig.email && siteConfig.email !== "contact@example.com" ? (
                 <a
                   href={`mailto:${siteConfig.email}`}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-4 py-2.5 text-xs font-bold text-white hover:bg-white/20"
@@ -92,6 +92,14 @@ export function Footer() {
                   <Mail className="h-4 w-4" />
                   راسلنا بالبريد
                 </a>
+              ) : (
+                <Link
+                  href="/contact"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-4 py-2.5 text-xs font-bold text-white hover:bg-white/20"
+                >
+                  <Mail className="h-4 w-4" />
+                  راسلنا عبر نموذج التواصل
+                </Link>
               )}
             </div>
             {siteConfig.telegramUrl && (

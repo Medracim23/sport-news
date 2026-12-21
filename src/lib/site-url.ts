@@ -1,21 +1,21 @@
-import { headers } from "next/headers";
-
 /**
- * يحسب عنوان الموقع الكامل (canonical / RSS / Sitemap).
- * في الإنتاج يفضّل وضع NEXT_PUBLIC_SITE_URL في متغيرات البيئة.
- * في المعاينة يقرأ الرابط الحالي تلقائياً.
+ * يحسب عنوان الموقع الكامل (canonical / RSS / Sitemap) وقت بناء الصفحات الثابتة.
+ * الترتيب المعتمد (أول ما يجده يستعمله):
+ * 1) NEXT_PUBLIC_SITE_URL — تضعه أنت في إعدادات الاستضافة بقيمة رابطك الرسمي (مثلاً https://almudraj.com أو https://almudraj.pages.dev).
+ * 2) CF_PAGES_URL — يضيفه Cloudflare Pages تلقائياً أثناء البناء لأول رابط ينشر به موقعك!
+ * 3) http://localhost:3000 — للتجربة المحلية فقط.
  */
-export async function getSiteUrl(): Promise<string> {
-  const envUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
-  if (envUrl && /^https?:\/\//.test(envUrl)) return envUrl.replace(/\/+$/, "");
-
-  try {
-    const h = await headers();
-    const forwardedHost = h.get("x-forwarded-host");
-    const host = (forwardedHost || h.get("host") || "localhost:3000").split(",")[0].trim();
-    const proto = (h.get("x-forwarded-proto") || (host.includes("localhost") ? "http" : "https")).split(",")[0].trim();
-    return `${proto}://${host}`.replace(/\/+$/, "");
-  } catch {
-    return "http://localhost:3000";
+export function getSiteBaseUrl(): string {
+  const candidates = [process.env.NEXT_PUBLIC_SITE_URL, process.env.CF_PAGES_URL];
+  for (const raw of candidates) {
+    const value = raw?.trim();
+    if (value && /^https?:\/\//i.test(value)) {
+      return value.replace(/\/+$/, "");
+    }
   }
+  return "http://localhost:3000";
+}
+
+export async function getSiteUrl(): Promise<string> {
+  return getSiteBaseUrl();
 }

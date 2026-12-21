@@ -60,24 +60,28 @@ export async function generateMetadata(): Promise<Metadata> {
         "max-snippet": -1,
       },
     },
-    ...(siteConfig.adsenseClientId
+    ...(siteConfig.googleSiteVerification
+      ? { verification: { google: siteConfig.googleSiteVerification } }
+      : {}),
+    ...(siteConfig.adsenseClientId.startsWith("ca-pub-")
       ? { other: { "google-adsense-account": siteConfig.adsenseClientId } }
       : {}),
   };
 }
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const siteUrl = await getSiteUrl();
   const jsonLdOrg = {
     "@context": "https://schema.org",
     "@type": "NewsMediaOrganization",
     name: siteConfig.name,
-    url: process.env.NEXT_PUBLIC_SITE_URL || "/",
+    url: siteUrl,
   };
 
   return (
     <html lang="ar" dir="rtl">
       <body className="flex min-h-screen flex-col antialiased">
-        {siteConfig.adsenseClientId && (
+        {siteConfig.adsenseClientId.startsWith("ca-pub-") && (
           <Script
             async
             src={`https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${siteConfig.adsenseClientId}`}

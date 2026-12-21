@@ -11,6 +11,7 @@ const paletteOptions = [
 ];
 
 export function AdPreviewBuilder({ whatsappNumber, email }: { whatsappNumber: string; email: string }) {
+  const usableEmail = email && email !== "contact@example.com" ? email : "";
   const [businessName, setBusinessName] = useState("محل النجم للأدوات الرياضية");
   const [offerText, setOfferText] = useState("أحذية تورف أصلية بخصم خاص لزبائن «المدرج» — توصيل لباب الملعب!");
   const [packageId, setPackageId] = useState(adPackages[1].id);
@@ -154,9 +155,9 @@ export function AdPreviewBuilder({ whatsappNumber, email }: { whatsappNumber: st
               </a>
             ) : null}
 
-            {email && (
+            {usableEmail && (
               <a
-                href={`mailto:${email}?subject=${encodeURIComponent("طلب رعاية إعلانية: " + businessName)}&body=${encodeURIComponent(messageText)}`}
+                href={`mailto:${usableEmail}?subject=${encodeURIComponent("طلب رعاية إعلانية: " + businessName)}&body=${encodeURIComponent(messageText)}`}
                 className={`inline-flex flex-1 items-center justify-center gap-2 rounded-2xl px-5 py-3.5 text-sm font-black transition ${
                   cleanPhone
                     ? "border border-slate-300 bg-white text-slate-800 hover:bg-slate-50"

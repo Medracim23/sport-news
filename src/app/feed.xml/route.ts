@@ -3,7 +3,7 @@ import { getCategory } from "@/lib/categories";
 import { getSiteUrl } from "@/lib/site-url";
 import { siteConfig } from "@/config/site";
 
-export const dynamic = "force-dynamic";
+export const dynamic = "force-static";
 
 function cdata(input: string): string {
   return `<![CDATA[${input.replace(/]]>/g, "]]]]><![CDATA[>")}]]>`;

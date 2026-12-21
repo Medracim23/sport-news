@@ -268,26 +268,92 @@ export default function SetupPage() {
 
       {/* النشر مجانا على Vercel */}
       <section className="mt-8 rounded-3xl bg-slate-900 p-6 text-white sm:p-8">
-        <h2 className="text-xl font-black">6) كيف ترفع الموقع على الإنترنت مجاناً ليعمل 24 ساعة؟</h2>
+        <h2 className="text-xl font-black">6) كيف ترفع الموقع على الإنترنت مجاناً ليعمل 24 ساعة (Cloudflare Pages)؟</h2>
+        <p className="mt-2 text-xs leading-6 text-emerald-200">
+          اخترنا لك Cloudflare Pages وليس Vercel المجاني لسبب مهم: خطة Vercel المجانية تمنع قانونياً استخدامها لمواقع الربح والإعلانات، بينما خطة Cloudflare Pages المجانية <strong>تسمح لك بالربح من الإعلانات والرعايات والأفيلييت</strong> بملايين الطلبات شهرياً دون سنت واحد! وقد برمجنا الموقع مسبقاً ليُبنى كملفات ثابتة فائقة السرعة (مجلد <code>out</code>).
+        </p>
         <ol className="mt-4 list-decimal space-y-3 pr-5 text-sm leading-8 text-slate-200">
-          <li>تأكد أن ملفات الموقع محفوظة في حسابك على GitHub (في المستودع الخاص بمشروعك).</li>
+          <li>تأكد أولاً من دمج كود الموقع في الفرع الرئيسي <code>main</code> في مستودعك على GitHub (اضغط الزر الأخضر Merge في طلب الدمج Pull Request الذي جهزناه لك!).</li>
           <li>
-            ادخل إلى موقع <strong>Vercel</strong> (أو استضافة تشغّل Next.js) وأنشئ حساباً مجانياً واضغط <strong>Add New → Project</strong> ثم اختر مشروع <code>sport-news</code> واضغط <strong>Import</strong>.
+            ادخل من متصفحك إلى موقع <strong>dash.cloudflare.com</strong> وسجّل حساباً مجانياً (يمكنك التسجيل بضغطة واحدة بحسابك في Google أو GitHub). لا يطلب الدفع ولا بطاقة بنكية للخطة المجانية.
           </li>
           <li>
-            اترك الإعدادات كما هي تلقائياً (سيتعرف Vercel على Next.js وحده) واضغط <strong>Deploy</strong>. خلال دقيقتين ستحصل على رابط مجاني حقيقي يعمل 24 ساعة!
+            من القائمة الجانبية اختر <strong>Workers &amp; Pages</strong> ← اضغط زر <strong>Create</strong> (أو Create application) ← افتح تبويب <strong>Pages</strong> ← اضغط <strong>Connect to Git</strong> (أو Import an existing Git repository).
           </li>
           <li>
-            بعد الحصول على رابطك، ضعه في إعدادات Environment Variables في Vercel باسم <code dir="ltr">NEXT_PUBLIC_SITE_URL</code> ليستخدم في روابط المقالات المشتركة وسكربتات RSS.
+            سيطلب منك ربط حسابك في GitHub: اضغط الموافقة واختر مستودع <strong>sport-news</strong> ثم اضغط <strong>Begin setup</strong>.
           </li>
           <li>
-            أرسل لي أنت هنا رابط الموقع الجديد و<strong>رابط القناة العام</strong> (الذي يبدأ بـ t.me/) فقط — سأضعهما لك في المكان الصحيح مباشرة دون أن أحتاج أي توكن خاص بك!
+            اضبط إعدادات البناء (Build settings) بهذه القيم بالحرف:
+            <br />• <strong>Production branch</strong>: <code>main</code>
+            <br />• <strong>Framework preset</strong>: اختر <code>Next.js (Static HTML Export)</code> (أو اتركه None واملأ القيم التالية)
+            <br />• <strong>Build command</strong>: <code>npx next build</code> (أو <code>npm run build</code>)
+            <br />• <strong>Build output directory</strong>: <code>out</code>
+          </li>
+          <li>اضغط الزر الكبير <strong>Save and Deploy</strong>. انتظر من دقيقة إلى 3 دقائق لينجح البناء!</li>
+          <li>
+            سيعطيك Cloudflare رابطاً مجانياً حقيقياً ينتهي بـ <code>.pages.dev</code> مثل <code>https://sport-news-xxxx.pages.dev</code>. هذا هو رابط موقعك الدائم الذي ترسله لجوجل وأصحاب المحلات! (يمكنك تغيير اسم المشروع من إعداداته ليكون أقصر وأسهل للتذكر).
+          </li>
+          <li>
+            (اختياري لكنه مهم للروابط الجميلة): في مشروعك على Cloudflare اضغط <strong>Settings → Environment variables</strong> وأضف متغيراً اسمه <code dir="ltr">NEXT_PUBLIC_SITE_URL</code> وقيمته رابطك الجديد بالحرف مثل <code>https://almudraj.pages.dev</code> (بدون شرطة مائلة في آخره)، ثم في تبويب Deployments اضغط <strong>Retry deployment</strong> ليُعاد بناء المقالات بروابطها الجديدة.
           </li>
         </ol>
-        <p className="mt-5 text-xs text-emerald-200">
-          ملف README.md الموجود في جذر المشروع يشرح لك أيضاً كيف تضيف الرعاة المدفوعين يدوياً وروابط أفيلييت لمنتجات المتاجر.
+      </section>
+
+      <section className="mt-8 rounded-3xl bg-white p-6 text-slate-900 shadow-sm ring-1 ring-slate-200 sm:p-8">
+        <h2 className="text-xl font-black">7) كيف «تثبّت» موقعك في Google ليظهر في نتائج البحث؟ (Google Search Console)</h2>
+        <p className="mt-2 text-sm leading-7 text-slate-600">
+          جوجل لا يعرف وجود موقعك الجديد تلقائياً ما لم تسجله أنت عندهم وتخبرهم بخريطة الموقع (Sitemap). هذا مجاني تماماً ويحتاج 10 دقائق!
         </p>
-        <Link href="/" className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-4 py-2 text-xs font-bold text-white hover:bg-white/20">
+        <ol className="mt-4 list-decimal space-y-3 pr-5 text-sm leading-8 text-slate-700">
+          <li>
+            افتح موقع <strong>Google Search Console</strong> الرسمي على الرابط <code dir="ltr" className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">search.google.com/search-console</code> وسجّل الدخول بحسابك في Gmail.
+          </li>
+          <li>
+            اضغط القائمة المنسدلة أعلى اليمين/اليسار ثم <strong>إضافة موقع (Add property)</strong>. ستظهر أمامك خانتا «Domain» و«بادئة عنوان URL (URL prefix)»: اختر <strong>«بادئة عنوان URL»</strong> والصق فيها رابط موقعك كاملاً كما يظهر في المتصفح (مثلاً <code>https://sport-news-xxxx.pages.dev</code> — لاحظ وجود <code>https://</code>). وإن اشتريت نطاقك الخاص لاحقاً (مثل <code>almudraj.com</code>) أضف رابطه بنفس الطريقة.
+          </li>
+          <li>
+            اضغط متابعة، وعندما يطلب منك «إثبات الملكية» نزّل قليلاً واختر طريقة <strong>علامة HTML (HTML tag)</strong>. سيعرض لك كوداً يشبه هذا:
+            <code dir="ltr" className="mt-2 block rounded bg-slate-100 p-2 text-xs">{"<meta name=\"google-site-verification\" content=\"AbCdEf123456...\" />"}</code>
+            انسخ فقط الأحرف والأرقام الموجودة داخل <code>content="..."</code>.
+          </li>
+          <li>
+            أضف هذا الرمز إلى ملف <code>src/config/site.ts</code> في خانة <code>googleSiteVerification</code> على GitHub (أو أرسله لي هنا في الدردشة وأنا أضعه لك — وهذا الرمز آمن لأنه علني في كل موقع ولا يسمّى كلمة سر!). بعدها في إعدادات Cloudflare Pages تأكد أن البناء يقرأ الفرع الذي وضعت فيه الكود. انتظر دقيقتين ليعاد بناء الموقع، ثم عد لصفحة Search Console واضغط زر <strong>«تحقق» (Verify)</strong>.
+          </li>
+          <li>
+            بعد نجاح «التحقق»، ستفتح لوحة Search Console. من القائمة الجانبية اضغط على <strong>«ملفات Sitemap» (Sitemaps)</strong> (تحت قسم الفهرسة / Indexing). في الخانة التي يظهر فيها جزء من رابطك مسبقاً، اكتب فقط:
+            <code dir="ltr" className="mt-2 block rounded bg-emerald-50 p-2 font-bold text-emerald-900">sitemap.xml</code>
+            واضغط <strong>«إرسال» (Submit)</strong>. ستظهر لك حالة «تمت العملية بنجاح»!
+          </li>
+          <li>
+            <strong>خطوة سرّية لتسريع ظهور أخبارك اليوم الأول:</strong> من أعلى لوحة Search Console انسخ رابط مقالك الأول كاملاً والصقه في شريط «فحص عنوان URL» ثم اضغط <strong>«طلب الفهرسة» (Request Indexing)</strong> وافعل ذلك لأهم 4 أو 5 مقالات لديك. سيظهر معظمها في بحث Google خلال أيام قليلة (قد يستغرق الأمر من أيام إلى 3 أسابيع حسب Google — ليس فورياً!).
+          </li>
+        </ol>
+      </section>
+
+      <section className="mt-8 rounded-3xl bg-white p-6 text-slate-900 shadow-sm ring-1 ring-slate-200 sm:p-8">
+        <h2 className="text-xl font-black">8) متى وكيف تربح من Google AdSense وكيف تسحب المال في الجزائر؟</h2>
+        <div className="mt-3 rounded-2xl bg-amber-50 p-4 text-sm leading-7 text-amber-950">
+          <strong>نصيحة ذهبية لك كبداية:</strong> لا تستعجل التقديم على AdSense بعد رفع الموقع بساعات ولا مع 7 مقالات فقط! المواقع الجديدة جداً قليلة المحتوى يرفضها جوجل برسالة «الموقع غير جاهز». امنح موقعك من 3 إلى 6 أسابيع من النشر المنتظم (من 25 إلى 40 مقالاً أصلياً تكتبها بصياغتك) واستعمل هذا الوقت لبيع أول إعلان لمحل رياضي في مدينتك.
+        </div>
+        <ul className="mt-4 list-disc space-y-3 pr-5 text-sm leading-8 text-slate-700">
+          <li>
+            <strong>هل يجب شراء نطاق .com خاص؟</strong> لظهور الموقع في بحث Google (Search Console) <strong>لا تحتاج نهائياً لدفع أي دينار</strong> — رابط Cloudflare المجاني يكفي! لكن بالنسبة لـ<strong>Google AdSense</strong>، تظهر المواقع المستضافة على رابط مجاني يتبع لجهة أخرى أقل فرصاً للقبول من المواقع التي تمتلك نطاقاً خاصاً بها مثل <code>almudraj.com</code> (سعره حوالي <strong>11 دولاراً سنوياً</strong> — أي حوالي 2,200 إلى 2,700 دج حسب التحويل — تشتريه من موقع <strong>Cloudflare Registrar</strong> ببطاقة بنكية دولية صالحة للدفع عبر الإنترنت، وتركيبه على موقعك يتم بضغطة واحدة من قسم <strong>Custom domains</strong> في مشروعك داخل Cloudflare).
+          </li>
+          <li>
+            <strong>التقديم على AdSense:</strong> بعد أن يصبح لديك محتوى أصلي جيد ونطاقك (أو رابطك إن أردت تجربة حظك عليه) ادخل إلى <code dir="ltr">adsense.google.com</code> ← أضف الموقع ← انسخ معرّف الناشر <code>ca-pub-xxxxxxxxxxxxxxxx</code> ← ضعه في متغير بيئة Cloudflare Pages باسم <code>NEXT_PUBLIC_ADSENSE_CLIENT</code> (أو في خانة <code>adsenseClientId</code> في <code>site.ts</code>) واضغط في AdSense زر «طلب المراجعة». (سكربت ووسم التحقق ومساحات الإعلانات كلها مبرمجة لتتفعل وحدها فوراً!).
+          </li>
+          <li>
+            <strong>سحب الأرباح في الجزائر (معلومة رسمية من Google):</strong> الجزائر تدعم خيارين في AdSense: <strong>التحويل البنكي الدولي (حوالة برقية Wire Transfer)</strong> أو <strong>الشيك المصرفي</strong> — ولا تدعم Western Union للحسابات الجديدة ولا PayPal Hyperwallet ولا EFT المحلي.
+          </li>
+          <li>
+            <strong>الأفضل في الجزائر هو التحويل البنكي (Wire Transfer):</strong> افتح في بنك جزائري (مثل BDL، BEA، BADR، CPA، BNA...) <strong>حساب عملة صعبة بالدولار أو اليورو (Compte en devises)</strong> وتأكد من الموظف أن هذا الحساب يستقبل تحويلات خارجية عبر رمز <strong>SWIFT</strong>، وأعطك بطاقة RIB. لن تحتاج لإدخال بيانات البنك في AdSense إلا عند وصول أرباحك إلى <strong>10 دولارات</strong> (لتختار طريقة الدفع)، و<strong>100 دولار</strong> هو الحد الأدنى لصرف الدفعة شهرياً بين يومي 21 و26 من الشهر الموالي! قبلها سيطلب منك جوجل تأكيد عنوانك السكني برمز PIN يصلك عبر البريد إلى منزلك وإثبات الهوية بالبطاقة الوطنية — لذلك اكتب اسمك الحقيقي وعنوانك الحقيقي في حساب AdSense منذ البداية ولا تغير بلد الإقامة (البلد الذي تختاره لا يمكن تغييره نهائياً بعدها!).
+          </li>
+          <li>
+            <strong>تحذير خطير (حسابك يُغلق نهائياً إن خالفته):</strong> لا تضغط أبداً على إعلاناتك بنفسك ولا تطلب من أفراد عائلتك أو مشتركي قناتك الضغط على الإعلانات لمساعدتك! يكشف جوجل ذلك خلال أيام ويحظر حسابك مدى الحياة. الربح الحلال الطبيعي هو زيادة القرّاء من Google والقنوات وليس بالنقرات المصطنعة.
+          </li>
+        </ul>
+        <Link href="/" className="mt-6 inline-flex items-center gap-1.5 rounded-xl bg-brand-950 px-4 py-2 text-xs font-bold text-white hover:bg-brand-700">
           رجوع للواجهة العامة للموقع <ExternalLink className="h-3.5 w-3.5" />
         </Link>
       </section>

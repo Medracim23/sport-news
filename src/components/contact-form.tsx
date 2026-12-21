@@ -8,8 +8,10 @@ export function ContactForm({ whatsappNumber, email }: { whatsappNumber: string;
   const [topic, setTopic] = useState("استفسار إعلاني أو رعاية");
   const [body, setBody] = useState("");
   const [status, setStatus] = useState("");
+  const [copied, setCopied] = useState(false);
 
   const cleanPhone = whatsappNumber.replace(/[^0-9]/g, "");
+  const realEmail = email && email !== "contact@example.com" ? email : "";
 
   const compose = () =>
     `مرحباً موقع «المدرج»،\nالاسم: ${name || "غير محدد"}\nالموضوع: ${topic}\n\n${body || ""}`;
@@ -24,11 +26,19 @@ export function ContactForm({ whatsappNumber, email }: { whatsappNumber: string;
     if (cleanPhone) {
       window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(compose())}`, "_blank", "noopener,noreferrer");
       setStatus("فتحنا لك محادثة واتساب جاهزة بالرسالة — اضغط «إرسال» داخل واتساب لإتمامها.");
-    } else if (email) {
-      window.location.href = `mailto:${email}?subject=${encodeURIComponent(topic)}&body=${encodeURIComponent(compose())}`;
+    } else if (realEmail) {
+      window.location.href = `mailto:${realEmail}?subject=${encodeURIComponent(topic)}&body=${encodeURIComponent(compose())}`;
       setStatus("فتحنا لك تطبيق البريد الإلكتروني بالرسالة المكتوبة لإرسالها.");
     } else {
-      setStatus("لم تُضبط وسيلة تواصل بعد في إعدادات الموقع.");
+      navigator.clipboard
+        ?.writeText(compose())
+        .then(() => {
+          setCopied(true);
+          setStatus("تم نسخ رسالتك إلى الحافظة! يمكنك الآن لصقها في منصتنا الرسمية أو مراسلتنا عبر القناة.");
+        })
+        .catch(() => {
+          setStatus("يرجى نسخ النص أعلاه ومشاركته معنا.");
+        });
     }
   };
 
@@ -36,8 +46,9 @@ export function ContactForm({ whatsappNumber, email }: { whatsappNumber: string;
     <form onSubmit={handleSubmit} className="space-y-5 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
       <h2 className="text-xl font-black text-slate-900">أرسل لنا رسالة مباشرة</h2>
       <p className="text-xs leading-6 text-slate-500">
-        املأ الحقول التالية واضغط إرسال، وسيتم تجهيز رسالتك تلقائياً في{" "}
-        {cleanPhone ? "واتساب لديك" : "تطبيق البريد الإلكتروني لديك"} لترسلها بنفسك من حسابك الخاص.
+        {cleanPhone || realEmail
+          ? `املأ الحقول التالية واضغط إرسال، وسيتم تجهيز رسالتك تلقائياً في ${cleanPhone ? "واتساب لديك" : "تطبيق البريد الإلكتروني لديك"} لترسلها بنفسك من حسابك الخاص.`
+          : "اكتب رسالتك هنا وانسخها بضغطة زر لمشاركتها معنا في قناتنا الرسمية (وسنضيف أزرار الواتساب والبريد المباشر فور استكمال إعدادات الموقع)."}
       </p>
 
       <div>
@@ -95,8 +106,22 @@ export function ContactForm({ whatsappNumber, email }: { whatsappNumber: string;
           cleanPhone ? "bg-[#25D366] hover:opacity-95" : "bg-brand-900 hover:bg-brand-700"
         }`}
       >
-        {cleanPhone ? <MessageCircle className="h-5 w-5" /> : email ? <Mail className="h-5 w-5" /> : <Send className="h-5 w-5" />}
-        {cleanPhone ? "فتح الرسالة في واتساب" : "إرسال عبر البريد الإلكتروني"}
+        {cleanPhone ? (
+          <>
+            <MessageCircle className="h-5 w-5" />
+            فتح الرسالة في واتساب
+          </>
+        ) : realEmail ? (
+          <>
+            <Mail className="h-5 w-5" />
+            إرسال عبر البريد الإلكتروني
+          </>
+        ) : (
+          <>
+            {copied ? <MessageCircle className="h-5 w-5" /> : <Send className="h-5 w-5" />}
+            نسخ نص الرسالة
+          </>
+        )}
       </button>
     </form>
   );

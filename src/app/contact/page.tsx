@@ -53,7 +53,7 @@ export default function ContactPage() {
               <Mail className="h-5 w-5 text-emerald-700" />
               <h3 className="font-black text-slate-900">المراسلة المباشرة</h3>
             </div>
-            {siteConfig.email ? (
+            {siteConfig.email && siteConfig.email !== "contact@example.com" ? (
               <p className="mt-2 text-sm text-slate-600">
                 البريد الإلكتروني:{" "}
                 <a href={`mailto:${siteConfig.email}`} dir="ltr" className="font-bold text-brand-700 hover:underline">
@@ -61,7 +61,9 @@ export default function ContactPage() {
                 </a>
               </p>
             ) : (
-              <p className="mt-2 text-sm text-slate-500">استخدم نموذج الرسالة المجاور.</p>
+              <p className="mt-2 text-sm leading-6 text-slate-500">
+                يُفضّل استخدام نموذج الرسالة في هذه الصفحة — يقوم بتجهيز رسالتك بشكل مرتب ويسهّل علينا الرد السريع عليك.
+              </p>
             )}
           </div>
 

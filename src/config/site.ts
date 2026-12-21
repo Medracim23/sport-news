@@ -30,8 +30,20 @@ export const siteConfig = {
   facebookUrl: "",
   instagramUrl: "",
 
-  // ── 3) Google AdSense (اتركه فارغاً الآن — لا تضعه إلا بعد قبول موقعك رسمياً) ──
+  // ── 3) الظهور في Google (Search Console وAdSense) ──
+  // رمز التحقق من أداة Google Search Console (الجزء الموجود داخل content="..." من الوسم الذي يعطيك إياه جوجل).
+  // ملاحظة: هذا الرمز يظهر علناً في HTML موقعك وليس كلمة سر — عند وضعه هنا يظهر وسم <meta> تلقائياً في رأس الموقع لتأكيد ملكيته!
+  googleSiteVerification: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION || "",
+
+  // اتركه فارغاً الآن — لا تضعه إلا بعد قبول موقعك رسمياً في Google AdSense. لازم يبدأ بـ ca-pub-
   adsenseClientId: process.env.NEXT_PUBLIC_ADSENSE_CLIENT || "",
+  // (اختياري) إن أنشأت وحدات إعلانية يدوية في AdSense ضع أرقام الوحدات هنا (10 أرقام لكل وحدة)؛ إن تركتها فارغة تكفي الإعلانات التلقائية في AdSense:
+  adsenseSlots: {
+    top: "",
+    sidebar: "",
+    inArticle: "",
+    footer: "",
+  },
 
   // ── 4) محتوى غرفة الأخبار ──
   editorialNotice:
