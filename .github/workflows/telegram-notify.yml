@@ -1,0 +1,65 @@
+name: نشر مقالات الموقع في قناة تيليجرام
+
+on:
+  # التشغيل اليدوي بضغطة زر من صفحة Actions (مفيد لتجربة الإرسال لقناتك فوراً)
+  workflow_dispatch:
+    inputs:
+      article_file:
+        description: "مسار ملف المقال لإرساله يدوياً (اختياري — مثال: content/articles/crb-jsk-dec22-preview.md)"
+        required: false
+        default: ""
+        type: string
+
+  # التلقائي عند إضافة ملف مقال جديد (.md) في الفرع الرئيسي main فقط
+  push:
+    branches:
+      - main
+    paths:
+      - "content/articles/**"
+
+permissions:
+  contents: read
+
+jobs:
+  notify-channel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: جلب ملفات المشروع
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: تجهيز قائمة المقالات المراد إرسالها
+        id: prepare
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          MANUAL_INPUT: ${{ inputs.article_file }}
+        run: |
+          echo "files<<EOF_FILES" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ -n "$MANUAL_INPUT" ]; then
+              echo "$MANUAL_INPUT" >> "$GITHUB_OUTPUT"
+            else
+              # إذا لم يحدد المالك ملفاً في الوضع اليدوي، نرسل أحدث مقال غير مسودة
+              LATEST=$(ls -t content/articles/*.md | head -n 1)
+              if [ -n "$LATEST" ]; then
+                echo "$LATEST" >> "$GITHUB_OUTPUT"
+              fi
+            fi
+          else
+            # في التشغيل التلقائي نرسل فقط الملفات المضافة حديثاً (وليس المعدلة) لتجنب التكرار
+            git diff --name-only --diff-filter=A HEAD~1 HEAD -- 'content/articles/*.md' >> "$GITHUB_OUTPUT" || true
+          fi
+          echo "EOF_FILES" >> "$GITHUB_OUTPUT"
+
+      - name: إرسال المقالات عبر سكربت آمن لا يكشف التوكن
+        if: steps.prepare.outputs.files != ''
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SITE_URL: ${{ vars.SITE_URL || github.event.repository.homepage }}
+          FILES_TO_SEND: ${{ steps.prepare.outputs.files }}
+        run: |
+          node scripts/telegram-notify.mjs $FILES_TO_SEND
