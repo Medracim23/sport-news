@@ -8,7 +8,7 @@ export const metadata: Metadata = {
   title: "مواعيد المباريات وجدول ترتيب الرابطة الجزائرية الأولى",
   description:
     "جدول مباريات الرابطة الجزائرية المحترفة الأولى المؤجلة والقادمة، توقيت مباريات اليوم، وترتيب الأندية الـ16 محدث.",
-  alternates: { canonical: "/matches" },
+  alternates: { canonical: "/matches/" },
 };
 
 export default function MatchesPage() {
@@ -186,7 +186,7 @@ export default function MatchesPage() {
 
       {/* آخر النتائج */}
       <section className="mt-14">
-        <h2 className="mb-5 text-xl font-black text-slate-900 sm:text-2xl">آخر نتائج الرابطة الأولى المسجلة</h2>
+        <h2 className="mb-5 text-xl font-black text-slate-900 sm:text-2xl">آخر نتائج الرابطة الأولى المؤكدة</h2>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {results.map((r, i) => (
             <div key={i} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">

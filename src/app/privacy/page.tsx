@@ -4,7 +4,7 @@ import { siteConfig } from "@/config/site";
 export const metadata: Metadata = {
   title: "سياسة الخصوصية وملفات تعريف الارتباط",
   description: "سياسة خصوصية موقع المدرج حول البيانات الشخصية، ملفات تعريف الارتباط، الإعلانات وGoogle AdSense.",
-  alternates: { canonical: "/privacy" },
+  alternates: { canonical: "/privacy/" },
 };
 
 export default function PrivacyPage() {

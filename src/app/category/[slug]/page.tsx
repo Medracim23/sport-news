@@ -22,7 +22,7 @@ export async function generateMetadata({ params }: CategoryPageProps): Promise<M
   return {
     title: `${cat.name} — أخبار وتغطيات`,
     description: cat.description,
-    alternates: { canonical: `/category/${cat.slug}` },
+    alternates: { canonical: `/category/${cat.slug}/` },
   };
 }
 

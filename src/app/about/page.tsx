@@ -5,7 +5,7 @@ import { siteConfig } from "@/config/site";
 export const metadata: Metadata = {
   title: "من نحن وسياستنا التحريرية",
   description: "تعرف على رسالة موقع المدرج، فريقه التحريري وسياسة صياغة الأخبار ونسب المصادر واستخدام الصور.",
-  alternates: { canonical: "/about" },
+  alternates: { canonical: "/about/" },
 };
 
 export default function AboutPage() {

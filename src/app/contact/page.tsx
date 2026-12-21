@@ -7,7 +7,7 @@ import { ContactForm } from "@/components/contact-form";
 export const metadata: Metadata = {
   title: "اتصل بنا — مراسلة غرفة الأخبار",
   description: "تواصل مع فريق تحرير المدرج بخصوص الأخبار، التصحيحات، الشراكات أو الإعلان في الموقع.",
-  alternates: { canonical: "/contact" },
+  alternates: { canonical: "/contact/" },
 };
 
 export default function ContactPage() {

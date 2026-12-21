@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 export const metadata: Metadata = {
   title: "حقوق النشر والبث التلفزيوني — إخلاء مسؤولية",
   description: "إيضاح سياسة موقع المدرج حول البث التلفزيوني، القنوات الناقلة، شعارات الأندية وصور المباريات.",
-  alternates: { canonical: "/disclaimer" },
+  alternates: { canonical: "/disclaimer/" },
 };
 
 export default function DisclaimerPage() {

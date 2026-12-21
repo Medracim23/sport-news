@@ -15,7 +15,7 @@ export async function GET() {
 
   const itemsXml = articles
     .map((a) => {
-      const url = `${base}/news/${a.slug}`;
+      const url = `${base}/news/${a.slug}/`;
       return `    <item>
       <title>${cdata(a.title)}</title>
       <link>${url}</link>

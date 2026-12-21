@@ -4,7 +4,7 @@ import { siteConfig } from "@/config/site";
 export const metadata: Metadata = {
   title: "شروط الاستخدام",
   description: "الشروط والأحكام المنظمة لاستخدام موقع المدرج الرياضي.",
-  alternates: { canonical: "/terms" },
+  alternates: { canonical: "/terms/" },
 };
 
 export default function TermsPage() {
