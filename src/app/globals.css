@@ -1,0 +1,185 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Cairo Variable", "Cairo", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --color-brand-950: #06281e;
+  --color-brand-900: #0b3d2e;
+  --color-brand-800: #0f513c;
+  --color-brand-700: #13734f;
+  --color-brand-600: #169563;
+  --color-brand-50: #effaf4;
+  --color-brand-gold: #f59e0b;
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background-color: #f7f9f8;
+  color: #0f172a;
+  font-family: var(--font-sans);
+  text-rendering: optimizeLegibility;
+}
+
+/* لضمان توازي الأرقام في جداول الترتيب */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* تصميم نصوص المقالات بتجربة قراءة عربية مريحة */
+.article-prose {
+  font-size: 1.125rem;
+  line-height: 2.05;
+  color: #1e293b;
+}
+
+.article-prose > * + * {
+  margin-top: 1.35rem;
+}
+
+.article-prose p {
+  margin-bottom: 0;
+}
+
+.article-prose h2 {
+  font-size: 1.55rem;
+  line-height: 1.5;
+  font-weight: 800;
+  color: #06281e;
+  border-right: 5px solid #16a34a;
+  padding-right: 0.85rem;
+  margin-top: 2.6rem;
+  margin-bottom: 0.9rem;
+}
+
+.article-prose h3 {
+  font-size: 1.28rem;
+  font-weight: 800;
+  color: #0f513c;
+  margin-top: 2rem;
+  margin-bottom: 0.6rem;
+}
+
+.article-prose ul,
+.article-prose ol {
+  padding-right: 1.5rem;
+  margin-right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.article-prose ul {
+  list-style: none;
+}
+
+.article-prose ul > li {
+  position: relative;
+  padding-right: 1.1rem;
+}
+
+.article-prose ul > li::before {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 0.85em;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background-color: #16a34a;
+}
+
+.article-prose ol {
+  list-style: decimal;
+}
+
+.article-prose ol > li::marker {
+  color: #15803d;
+  font-weight: 700;
+}
+
+.article-prose strong {
+  color: #0f172a;
+  font-weight: 800;
+}
+
+.article-prose a {
+  color: #15803d;
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+  font-weight: 600;
+}
+
+.article-prose a:hover {
+  color: #052e1b;
+}
+
+.article-prose blockquote {
+  background: #f0fdf4;
+  border-right: 4px solid #16a34a;
+  padding: 1.1rem 1.3rem;
+  border-radius: 0 0.85rem 0.85rem 0;
+  color: #1f3d32;
+  font-size: 1.05rem;
+}
+
+.article-prose hr {
+  border: none;
+  border-top: 1px dashed #cbd5e1;
+  margin: 2.2rem 0;
+}
+
+.table-scroll {
+  overflow-x: auto;
+  border-radius: 1rem;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.table-scroll table {
+  width: 100%;
+  min-width: 540px;
+  border-collapse: collapse;
+  background: #ffffff;
+  font-size: 0.98rem;
+  line-height: 1.6;
+  margin: 0;
+}
+
+.table-scroll thead th {
+  background-color: #0b3d2e;
+  color: #ffffff;
+  font-weight: 700;
+  text-align: right;
+  padding: 0.85rem 1rem;
+  white-space: nowrap;
+}
+
+.table-scroll tbody td {
+  padding: 0.8rem 1rem;
+  border-bottom: 1px solid #f1f5f9;
+  color: #1e293b;
+  vertical-align: top;
+}
+
+.table-scroll tbody tr:nth-child(even) {
+  background-color: #f8fafc;
+}
+
+.table-scroll tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* الحفاظ على مساحة زر التشغيل في الهاتف */
+@media (max-width: 640px) {
+  .article-prose {
+    font-size: 1.06rem;
+    line-height: 1.95;
+  }
+  .article-prose h2 {
+    font-size: 1.32rem;
+  }
+}

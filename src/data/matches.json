@@ -1,0 +1,120 @@
+{
+  "updatedAt": "2026-12-21",
+  "updatedLabel": "21 ديسمبر 2026",
+  "season": "2026–2027",
+  "leagueName": "الرابطة الجزائرية المحترفة الأولى «موبيليس»",
+  "sourceLabel": "ترتيب محدّث وفق مواقع الإحصاء مع البرمجة الرسمية لرابطة كرة القدم المحترفة",
+  "sourceUrl": "https://www.winwin.com/%D9%83%D8%B1%D8%A9-%D9%82%D8%AF%D9%85/%D8%A7%D9%84%D8%AF%D9%88%D8%B1%D9%8A%D8%A7%D8%AA/%D8%A7%D9%84%D8%AF%D9%88%D8%B1%D9%8A-%D8%A7%D9%84%D8%AC%D8%B2%D8%A7%D8%A6%D8%B1%D9%8A/%D8%A7%D9%84%D8%AA%D8%B1%D8%AA%D9%8A%D8%A8",
+  "fixturesSourceUrl": "https://www.365scores.com/ar/news/magazine/%D9%82%D9%85%D8%A9-%D8%A7%D8%AA%D8%AD%D8%A7%D8%AF-%D8%A7%D9%84%D8%B9%D8%A7%D8%B5%D9%85%D8%A9-%D9%88%D9%85%D9%88%D9%84%D9%88%D8%AF%D9%8A%D8%A9-%D8%A7%D9%84%D8%AC%D8%B2%D8%A7%D8%A6%D8%B1-%D8%A7%D9%84/",
+  "note": "التوقيت بتوقيت الجزائر. الملاعب والساعات قابلة للتغيير من طرف الرابطة. يظهر الفريق القسنطيني في بعض المصادر باسم «شباب قسنطينة» وفي أخرى «النادي الرياضي القسنطيني» (الفريق نفسه).",
+  "standings": [
+    { "pos": 1, "team": "شبيبة القبائل", "played": 12, "won": 7, "drawn": 3, "lost": 2, "gf": 17, "ga": 5, "gd": 12, "points": 24 },
+    { "pos": 2, "team": "أولمبيك أقبو", "played": 12, "won": 7, "drawn": 3, "lost": 2, "gf": 15, "ga": 7, "gd": 8, "points": 24 },
+    { "pos": 3, "team": "اتحاد الجزائر", "played": 11, "won": 6, "drawn": 3, "lost": 2, "gf": 15, "ga": 9, "gd": 6, "points": 21 },
+    { "pos": 4, "team": "شباب بلوزداد", "played": 9, "won": 6, "drawn": 2, "lost": 1, "gf": 13, "ga": 8, "gd": 5, "points": 20 },
+    { "pos": 5, "team": "مولودية الجزائر", "played": 11, "won": 5, "drawn": 4, "lost": 2, "gf": 11, "ga": 5, "gd": 6, "points": 19 },
+    { "pos": 6, "team": "مستقبل الرويسات", "played": 13, "won": 5, "drawn": 4, "lost": 4, "gf": 10, "ga": 9, "gd": 1, "points": 19 },
+    { "pos": 7, "team": "مولودية وهران", "played": 12, "won": 5, "drawn": 3, "lost": 4, "gf": 8, "ga": 7, "gd": 1, "points": 18 },
+    { "pos": 8, "team": "شبيبة الأبيار", "played": 13, "won": 4, "drawn": 4, "lost": 5, "gf": 15, "ga": 13, "gd": 2, "points": 16 },
+    { "pos": 9, "team": "النادي الرياضي القسنطيني", "played": 12, "won": 5, "drawn": 1, "lost": 6, "gf": 15, "ga": 18, "gd": -3, "points": 16 },
+    { "pos": 10, "team": "وفاق سطيف", "played": 13, "won": 2, "drawn": 7, "lost": 4, "gf": 14, "ga": 13, "gd": 1, "points": 13 },
+    { "pos": 11, "team": "شبيبة الساورة", "played": 12, "won": 3, "drawn": 4, "lost": 5, "gf": 8, "ga": 12, "gd": -4, "points": 13 },
+    { "pos": 12, "team": "نجم بن عكنون", "played": 13, "won": 2, "drawn": 6, "lost": 5, "gf": 9, "ga": 14, "gd": -5, "points": 12 },
+    { "pos": 13, "team": "اتحاد خنشلة", "played": 13, "won": 2, "drawn": 6, "lost": 5, "gf": 7, "ga": 13, "gd": -6, "points": 12 },
+    { "pos": 14, "team": "شباب تموشنت", "played": 12, "won": 2, "drawn": 5, "lost": 5, "gf": 8, "ga": 16, "gd": -8, "points": 11 },
+    { "pos": 15, "team": "اتحاد بسكرة", "played": 13, "won": 1, "drawn": 7, "lost": 5, "gf": 6, "ga": 15, "gd": -9, "points": 10 },
+    { "pos": 16, "team": "أولمبي الشلف", "played": 13, "won": 1, "drawn": 6, "lost": 6, "gf": 11, "ga": 18, "gd": -7, "points": 9 }
+  ],
+  "fixtures": [
+    {
+      "date": "2026-12-22",
+      "dateLabel": "الثلاثاء 22 ديسمبر 2026",
+      "time": "20:00",
+      "home": "شباب بلوزداد",
+      "away": "شبيبة القبائل",
+      "competition": "الرابطة الأولى — الجولة 13",
+      "venue": "أغلب التقارير: نيلسون مانديلا ببراقي",
+      "highlight": true
+    },
+    {
+      "date": "2026-12-25",
+      "dateLabel": "الجمعة 25 ديسمبر 2026",
+      "time": "18:00",
+      "home": "اتحاد الجزائر",
+      "away": "مولودية الجزائر",
+      "competition": "الرابطة الأولى — الجولة 11 (تسوية رزنامة)",
+      "venue": "ملعب 5 جويلية 1962 الأولمبي",
+      "highlight": true
+    },
+    {
+      "date": "2026-12-26",
+      "dateLabel": "السبت 26 ديسمبر 2026",
+      "time": "18:00",
+      "home": "شباب بلوزداد",
+      "away": "أولمبيك أقبو",
+      "competition": "الرابطة الأولى — الجولة 6 (مؤجلة)",
+      "venue": "ملعب نيلسون مانديلا — براقي",
+      "highlight": false
+    },
+    {
+      "date": "2026-12-29",
+      "dateLabel": "الثلاثاء 29 ديسمبر 2026",
+      "time": "17:45",
+      "home": "شباب تموشنت",
+      "away": "اتحاد الجزائر",
+      "competition": "الرابطة الأولى — الجولة 12 (مؤجلة)",
+      "venue": "ملعب أوسياف عمر",
+      "highlight": false
+    },
+    {
+      "date": "2026-12-29",
+      "dateLabel": "الثلاثاء 29 ديسمبر 2026",
+      "time": "20:00",
+      "home": "مولودية الجزائر",
+      "away": "شبيبة الساورة",
+      "competition": "الرابطة الأولى — الجولة 12 (مؤجلة)",
+      "venue": "ملعب علي عمار — الدويرة",
+      "highlight": false
+    },
+    {
+      "date": "2026-12-30",
+      "dateLabel": "الأربعاء 30 ديسمبر 2026",
+      "time": "20:00",
+      "home": "شباب بلوزداد",
+      "away": "النادي الرياضي القسنطيني",
+      "competition": "الرابطة الأولى — الجولة 11 (مؤجلة)",
+      "venue": "ملعب نيلسون مانديلا — براقي",
+      "highlight": false
+    },
+    {
+      "date": "2027-01-08",
+      "dateLabel": "من 8 إلى 10 يناير 2027",
+      "time": "",
+      "home": "مولودية الجزائر",
+      "away": "النادي الإفريقي التونسي",
+      "competition": "رابطة أبطال أفريقيا — الجولة 4",
+      "venue": "في الجزائر (يُحدّد التوقيت لاحقاً)",
+      "highlight": false
+    }
+  ],
+  "results": [
+    { "date": "2026-12-19", "dateLabel": "السبت 19 ديسمبر", "home": "اتحاد خنشلة", "away": "مستقبل الرويسات", "homeScore": 0, "awayScore": 1, "competition": "الرابطة الأولى" },
+    { "date": "2026-12-19", "dateLabel": "السبت 19 ديسمبر", "home": "شبيبة الأبيار", "away": "اتحاد بسكرة", "homeScore": 1, "awayScore": 0, "competition": "الرابطة الأولى" },
+    { "date": "2026-12-18", "dateLabel": "الجمعة 18 ديسمبر", "home": "أولمبيك أقبو", "away": "وفاق سطيف", "homeScore": 1, "awayScore": 2, "competition": "الرابطة الأولى" },
+    { "date": "2026-12-18", "dateLabel": "الجمعة 18 ديسمبر", "home": "النادي الرياضي القسنطيني", "away": "مولودية وهران", "homeScore": 0, "awayScore": 1, "competition": "الرابطة الأولى" },
+    { "date": "2026-12-18", "dateLabel": "الجمعة 18 ديسمبر", "home": "شبيبة الساورة", "away": "شباب تموشنت", "homeScore": 1, "awayScore": 4, "competition": "الرابطة الأولى" },
+    { "date": "2026-12-15", "dateLabel": "الثلاثاء 15 ديسمبر", "home": "اتحاد الجزائر", "away": "أولمبي الشلف", "homeScore": 2, "awayScore": 2, "competition": "الرابطة الأولى" },
+    { "date": "2026-12-14", "dateLabel": "الاثنين 14 ديسمبر", "home": "نجم بن عكنون", "away": "مولودية الجزائر", "homeScore": 0, "awayScore": 0, "competition": "الرابطة الأولى" }
+  ],
+  "cafChampionsLeague": {
+    "groupTitle": "المجموعة الثانية — دور المجموعات",
+    "lastMatchday": "بعد نهاية الجولة الثالثة (19 ديسمبر 2026)",
+    "sourceUrl": "https://madar.mr/news/caf-champions-league-mc-alger-beat-club-africain-rades-zamalek-3-1-young-africans-group-b-20261219",
+    "standings": [
+      { "pos": 1, "team": "الزمالك (مصر)", "played": 3, "won": 3, "drawn": 0, "lost": 0, "gf": 5, "ga": 1, "gd": 4, "points": 9 },
+      { "pos": 2, "team": "مولودية الجزائر", "played": 3, "won": 2, "drawn": 0, "lost": 1, "gf": 2, "ga": 1, "gd": 1, "points": 6 },
+      { "pos": 3, "team": "النادي الإفريقي (تونس)", "played": 3, "won": 1, "drawn": 0, "lost": 2, "gf": 1, "ga": 2, "gd": -1, "points": 3 },
+      { "pos": 4, "team": "يانغ أفريكانز (تنزانيا)", "played": 3, "won": 0, "drawn": 0, "lost": 3, "gf": 1, "ga": 5, "gd": -4, "points": 0 }
+    ]
+  }
+}

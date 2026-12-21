@@ -1,0 +1,16 @@
+# Dependencies & build outputs
+node_modules/
+.next/
+out/
+build/
+
+# Environment secrets (NEVER commit tokens!)
+.env
+.env.*
+!.env.example
+
+# Deployment & tooling
+.vercel/
+*.tsbuildinfo
+next-env.d.ts
+.DS_Store
