@@ -98,11 +98,6 @@
     }
   ],
   "results": [
-    { "date": "2026-12-19", "dateLabel": "السبت 19 ديسمبر", "home": "اتحاد خنشلة", "away": "مستقبل الرويسات", "homeScore": 0, "awayScore": 1, "competition": "الرابطة الأولى" },
-    { "date": "2026-12-19", "dateLabel": "السبت 19 ديسمبر", "home": "شبيبة الأبيار", "away": "اتحاد بسكرة", "homeScore": 1, "awayScore": 0, "competition": "الرابطة الأولى" },
-    { "date": "2026-12-18", "dateLabel": "الجمعة 18 ديسمبر", "home": "أولمبيك أقبو", "away": "وفاق سطيف", "homeScore": 1, "awayScore": 2, "competition": "الرابطة الأولى" },
-    { "date": "2026-12-18", "dateLabel": "الجمعة 18 ديسمبر", "home": "النادي الرياضي القسنطيني", "away": "مولودية وهران", "homeScore": 0, "awayScore": 1, "competition": "الرابطة الأولى" },
-    { "date": "2026-12-18", "dateLabel": "الجمعة 18 ديسمبر", "home": "شبيبة الساورة", "away": "شباب تموشنت", "homeScore": 1, "awayScore": 4, "competition": "الرابطة الأولى" },
     { "date": "2026-12-15", "dateLabel": "الثلاثاء 15 ديسمبر", "home": "اتحاد الجزائر", "away": "أولمبي الشلف", "homeScore": 2, "awayScore": 2, "competition": "الرابطة الأولى" },
     { "date": "2026-12-14", "dateLabel": "الاثنين 14 ديسمبر", "home": "نجم بن عكنون", "away": "مولودية الجزائر", "homeScore": 0, "awayScore": 0, "competition": "الرابطة الأولى" }
   ],

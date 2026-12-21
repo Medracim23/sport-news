@@ -9,7 +9,7 @@ export const metadata: Metadata = {
   title: "أعلن معنا — باقات الرعاية والمساحات الإعلانية للمحلات الرياضية والأكاديميات",
   description:
     "اعلن لنشاطك الرياضي أمام عشاق الكرة في الجزائر. باقات رعاية شهرية مرنة تشمل بانرات ثابتة ومنشورات تعريفية بأسعار مناسبة للانطلاق.",
-  alternates: { canonical: "/advertise" },
+  alternates: { canonical: "/advertise/" },
 };
 
 export default function AdvertisePage() {
