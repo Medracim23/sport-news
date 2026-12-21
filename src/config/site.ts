@@ -33,7 +33,7 @@ export const siteConfig = {
   // ── 3) الظهور في Google (Search Console وAdSense) ──
   // رمز التحقق من أداة Google Search Console (الجزء الموجود داخل content="..." من الوسم الذي يعطيك إياه جوجل).
   // ملاحظة: هذا الرمز يظهر علناً في HTML موقعك وليس كلمة سر — عند وضعه هنا يظهر وسم <meta> تلقائياً في رأس الموقع لتأكيد ملكيته!
-  googleSiteVerification: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION || "",
+  googleSiteVerification: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION || "s1QqCBjb2q9Qm0fYVROB_3b9XW0AGzsTB11Zmwhd-34",
 
   // اتركه فارغاً الآن — لا تضعه إلا بعد قبول موقعك رسمياً في Google AdSense. لازم يبدأ بـ ca-pub-
   adsenseClientId: process.env.NEXT_PUBLIC_ADSENSE_CLIENT || "",
