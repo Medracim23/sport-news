@@ -1858,6 +1858,7 @@ await test("runVideoCoverage الكامل (بيانات اختبار بلا شب
     availableMatches: [m],
     availableSummaries: new Map([[String(m.id), summary]]),
     videoOptions: {
+      skipExtraEspScoreboards: true,
       limits: { maxGoalsPerRun: 2, goalMinGapMs: 0, goalAfterExclusiveGapMs: 0, exclusiveMinGapMs: 0, exclusiveAfterGoalGapMs: 0 },
       compressAboveBytes: 5000,
       downloadVideo: async (url) => { downloads.push(url); return { ok: true, buffer: makeFakeMp4(20000), bytes: 20000 }; },
@@ -2032,6 +2033,7 @@ await test("تكامل runAutopost الحقيقي عبر global.fetch وهمي: 
       videoOptions: {
         limits: { maxGoalsPerRun: 1, goalMinGapMs: 0, exclusiveMinGapMs: 999 * 3600 * 1000 },
         skipExclusive: true,
+        skipExtraEspScoreboards: true,
         compressAboveBytes: 5000,
         downloadVideo: async () => ({ ok: true, buffer: makeFakeMp4(20000), bytes: 20000 }),
         compressVideo: async () => makeFakeMp4(4000),
@@ -2052,6 +2054,7 @@ await test("تكامل runAutopost الحقيقي عبر global.fetch وهمي: 
       videoOptions: {
         limits: { maxGoalsPerRun: 1, goalMinGapMs: 0, exclusiveMinGapMs: 999 * 3600 * 1000 },
         skipExclusive: true,
+        skipExtraEspScoreboards: true,
         compressAboveBytes: 5000,
         downloadVideo: async () => ({ ok: true, buffer: makeFakeMp4(20000), bytes: 20000 }),
         compressVideo: async () => makeFakeMp4(4000),
@@ -2071,6 +2074,7 @@ await test("تكامل runAutopost الحقيقي عبر global.fetch وهمي: 
       availableMatches: [mObj], availableSummaries: new Map([[mObj.id, sumFail]]),
       videoOptions: {
         skipExclusive: true,
+        skipExtraEspScoreboards: true,
         limits: { goalMinGapMs: 0, goalAfterExclusiveGapMs: 0 },
         downloadVideo: async () => ({ ok: false, error: "network-down" }),
       },
@@ -2107,6 +2111,7 @@ await test("ملخصات مباريات الليغا «Game Highlights» من su
     availableMatches: [m], availableSummaries: new Map([[m.id, sum]]),
     videoOptions: {
       skipGoals: true,
+      skipExtraEspScoreboards: true,
       limits: { exclusiveMinGapMs: 0, exclusiveAfterGoalGapMs: 0 },
       fetchText: async () => "<urlset></urlset>",
       fetchJson: async () => null, // لا شيء من JWPlayer — نريد أن نثبت أن مصدر ESPN وحده كفيل!
@@ -2132,6 +2137,63 @@ await test("ملخصات مباريات الليغا «Game Highlights» من su
     videoOptions: { skipGoals: true, fetchText: async () => "<urlset></urlset>", fetchJson: async () => null },
   });
   assert.equal(r2.exclusiveVideosCount, 0, "لا يعيد نشر نفس ملخص اللقاء!");
+});
+
+
+await test("نافذة الليغا الحقلية (~42 ساعة بعد مباراة الأحد 20 ديسمبر): يجلب تلقائياً جدول يوم قبل الأمس D-2 عبر fetchEspnJson وينشر هدف Mbappé الحقيقي بمسجّله ودقيقة 65'", async () => {
+  // الوقت: الثلاثاء 22 ديسمبر 2026 الساعة 12:15 UTC (= 13:15 بتوقيت الجزائر) — مطابق للحالة الفعلية اليوم!
+  const NOWD = Date.parse("2026-12-22T12:15:00Z");
+  const st = defaultState();
+  // دون جمعة/سبت جديدة (كما كانت حالة الدوريات اليوم: بيانات جدول الأمس واليوم لا تحوي أهداف الأحد!)
+  const reqUrls = [];
+  const fetchEspnJsonMock = async (url) => {
+    reqUrls.push(url);
+    if (url.includes("scoreboard?dates=")) {
+      if (url.includes("dates=20261220") || url.includes("dates=20261221")) {
+        // لو dates=20261220 يعيد مباراة Real Madrid vs Getafe (أو 20261221 حسب توقيت الجزائر UTC+1 — الأحد 20 ديسمبر بالجزائر 20 ديسمبر)
+        if (!url.includes("dates=20261220")) return { events: [] };
+        return {
+          events: [
+            {
+              id: "RM777",
+              date: "2026-12-20T20:00:00Z", // الساعة 21:00 بتوقيت الجزائر يوم الأحد 20 ديسمبر => ymd بالجزائر 20261220!
+              status: { type: { state: "post", shortDetail: "FT" } },
+              competitions: [{ competitors: [
+                { homeAway: "home", score: "2", team: { id: "90", displayName: "Real Madrid" } },
+                { homeAway: "away", score: "0", team: { id: "91", displayName: "Getafe" } },
+              ] }],
+            },
+          ],
+        };
+      }
+      return { events: [] };
+    }
+    if (url.includes("summary?event=RM777") || url.includes("event=RM777")) {
+      return {
+        keyEvents: [{ id: "EVMB", type: { text: "Goal", type: "goal" }, clock: { displayValue: "65'", value: 3900 }, scoringPlay: true, team: { id: "90", displayName: "Real Madrid" }, participants: [{ athlete: { displayName: "Kylian Mbappé" } }], text: "Goal! Real Madrid 2, Getafe 0. Kylian Mbappé." }],
+        videos: [{ id: "VMB", headline: "Kylian Mbappé scores in the 65'", duration: 63, originalPublishDate: "2026-12-20T21:32:13Z", links: { source: { href: "https://espnmedia-cdn.akamaized.net/espn/media/16x9/wsc/mbappe.mp4" } } }],
+      };
+    }
+    return null;
+  };
+
+  const sent = [];
+  const r = await runVideoCoverage({
+    state: st, nowMs: NOWD, chatId: "@SportNews2300", dryRun: false, persist: () => {},
+    availableMatches: [], availableSummaries: new Map(),
+    matchLeagues: [{ slug: "esp.1", nameAr: "الدوري الإسباني (ليغا)", shortAr: "الدوري الإسباني", priority: 99 }],
+    fetchEspnJson: fetchEspnJsonMock,
+    videoOptions: {
+      skipExclusive: true,
+      limits: { goalMinGapMs: 0, goalAfterExclusiveGapMs: 0 },
+      downloadVideo: async () => ({ ok: true, buffer: makeFakeMp4(10000), bytes: 10000 }),
+      sendVideoFn: async (p) => { sent.push(p); return { ok: true, messageId: 88, method: "sendVideo" }; },
+    },
+  });
+  assert.ok(reqUrls.some((u) => u.includes("dates=20261220")), "طلب جدول مباريات الأحد 20261220 لإحضار أهدافه الحديثة!");
+  assert.equal(r.goalVideosCount, 1, "نُشر فيديو هدف مبابي (~40 ساعة بعد نشره ولكنه من الجولة الحالية)!");
+  assert.ok(sent[0].caption.includes("مبابي") && sent[0].caption.includes("65'") && sent[0].caption.includes("ريال مدريد"), `كابشن عربي صحيح للمسجّل والدقيقة: ${sent[0].caption}`);
+  assert.ok(st.sentVideos["vid:VMB"], "حُفظ فيديو المقطع VMB في الذاكرة فلا يُعاد!");
 });
 
 fs.rmSync(tmpRoot, { recursive: true, force: true });
