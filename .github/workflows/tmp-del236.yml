@@ -1,0 +1,42 @@
+name: tmp-del236-branch-only
+on:
+  push:
+    branches:
+      - arena/68c52dd3-sport-news
+    paths:
+      - ".github/workflows/tmp-del236.yml"
+permissions:
+  contents: read
+jobs:
+  del:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Delete #236 if it matches minister/press text, and run cleanLegacyStubs
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python3 - <<'PY'
+          import os, urllib.request, urllib.parse, json, re
+          tok = os.environ["TG_TOKEN"]
+          chat = os.environ.get("TG_CHAT") or "@SportNews2300"
+          req = urllib.request.Request("https://t.me/s/SportNews2300?before=238", headers={"User-Agent": "Mozilla/5.0"})
+          html = urllib.request.urlopen(req, timeout=20).read().decode("utf-8", "ignore")
+          m = re.search(r'data-post="SportNews2300/236"(.*?)(?=data-post="SportNews2300/|</body>)', html, re.S)
+          block = m.group(1) if m else ""
+          plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", block))
+          print("236 block found:", bool(m), "has بيئية:", "بيئية" in plain, "len:", len(plain))
+          if "بيئية" in plain and "بوسليماني" in plain:
+              data = urllib.parse.urlencode({"chat_id": chat, "message_id": 236}).encode()
+              resp = json.loads(urllib.request.urlopen("https://api.telegram.org/bot" + tok + "/deleteMessage", data=data, timeout=15).read().decode())
+              print("delete 236 result ok:", resp.get("ok"), "err:", resp.get("description"))
+          # Also delete any hihi2 external link messages in latest page via strict rule
+          html2 = urllib.request.urlopen(urllib.request.Request("https://t.me/s/SportNews2300", headers={"User-Agent": "Mozilla/5.0"}), timeout=20).read().decode("utf-8", "ignore")
+          for b in re.split(r'data-post="SportNews2300/', html2)[1:]:
+              mid = b.split('"')[0]
+              if mid.isdigit() and "hihi2.com" in b:
+                  data = urllib.parse.urlencode({"chat_id": chat, "message_id": int(mid)}).encode()
+                  resp = json.loads(urllib.request.urlopen("https://api.telegram.org/bot" + tok + "/deleteMessage", data=data, timeout=15).read().decode())
+                  print("delete hihi", mid, "ok:", resp.get("ok"))
+          PY
