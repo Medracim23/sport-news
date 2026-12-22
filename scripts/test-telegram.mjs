@@ -16,6 +16,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 
 import {
   parseFrontmatter,
@@ -36,6 +37,7 @@ import {
   runAutopost,
   defaultState,
   pruneState,
+  mergeStates,
   getEligibleArticles,
   getEligibleNews,
   pickTip,
@@ -58,6 +60,7 @@ import {
 } from "./lib/football-dictionary.mjs";
 
 import { parseNotifyArgs } from "./telegram-notify.mjs";
+import { hasActiveOtherRun, runHeartbeatGuard } from "./heartbeat-guard.mjs";
 
 let passed = 0;
 function test(name, fn) {
@@ -1351,6 +1354,185 @@ await test("عناوين الفيديو التي تبدأ بـ«فيديو:» ت
   assert.equal(eligible.length, 1, "تبقى الفقرة الخبرية العادية فقط ويُرفض عنوان الفيديو!");
   assert.ok(eligible[0].link.includes("normal2"));
   assert.ok(!eligible.some((e) => e.title.includes("فيديو:")));
+});
+
+await test("دمج ذاكرة البوت (mergeStates) لا يفقد أي خبر أو تشكيلة أو هدف أو تصريح أو نهاية مباراة بين الجولات المستمرة والتشغيل اليدوي", () => {
+  const t1 = Date.now() - 5 * 60 * 1000;
+  const t2 = Date.now();
+  const a = {
+    sentNews: { "https://kooora.com/a1": t1 },
+    sentNewsTitles: [{ title: "عنوان أول", ts: t1 }],
+    lineups: { "101": t1 },
+    matchEvents: {
+      "501": { ts: t1, kickoffSent: t1, finalSent: 0, sent: { "goal-1": t1 } },
+    },
+    quotes: { "q1": t1 },
+    lastRunAt: new Date(t1).toISOString(),
+  };
+  const b = {
+    sentNews: { "https://kooora.com/b2": t2 },
+    sentNewsTitles: [
+      { title: "عنوان ثانٍ", ts: t2 },
+      { title: "عنوان أول", ts: t1 + 1000 },
+    ],
+    lineups: { "202": t2 },
+    matchEvents: {
+      "501": { ts: t2, kickoffSent: 0, finalSent: t2, sent: { "goal-2": t2 } },
+    },
+    quotes: { "q2": t2 },
+    lastRunAt: new Date(t2).toISOString(),
+  };
+  const merged = mergeStates(a, b);
+  assert.ok(merged.sentNews["https://kooora.com/a1"], "خبر الجولة أ محفوظ");
+  assert.ok(merged.sentNews["https://kooora.com/b2"], "خبر الجولة ب محفوظ");
+  assert.equal(merged.sentNewsTitles.filter((x) => x.title === "عنوان أول").length, 1, "لا تكرار للعنوان الواحد في ذاكرة التشابه");
+  assert.equal(merged.lineups["101"], t1);
+  assert.equal(merged.lineups["202"], t2);
+  assert.equal(merged.quotes.q1, t1);
+  assert.equal(merged.quotes.q2, t2);
+  assert.equal(merged.matchEvents["501"].sent["goal-1"], t1, "هدف المباراة الأول محفوظ");
+  assert.equal(merged.matchEvents["501"].sent["goal-2"], t2, "هدف المباراة الثاني محفوظ");
+  assert.equal(merged.matchEvents["501"].kickoffSent, t1, "بداية المباراة المرسلة لا تضيع");
+  assert.equal(merged.matchEvents["501"].finalSent, t2, "صافرة النهاية المرسلة لا تتكرر أبداً بعد الدمج");
+
+  // تأكد أن mergeStates لا يعدّل الكائنات الأصلية وأن pruneState ينظّف العناصر القديمة فقط
+  assert.equal(a.matchEvents["501"].finalSent, 0, "الكائن الأصلي لم يُغيّر");
+  const oldTs = t2 - 20 * 24 * 3600 * 1000; // أقدم من 14 يوماً
+  const withOld = mergeStates(merged, { sentNews: { "https://old.example/1": oldTs } });
+  pruneState(withOld, t2);
+  assert.ok(!withOld.sentNews["https://old.example/1"], "الأخبار الأقدم من 14 يوماً تُنظّف");
+  assert.ok(withOld.sentNews["https://kooora.com/a1"], "الأخبار الحديثة تبقى");
+});
+
+await test("مزامنة الذاكرة عبر فرع git المعزول bot-state تعمل فعلياً مع git حقيقي (سحب/دفع/دمج) دون لمس main أو ملفات الموقع", async () => {
+  const gitRoot = path.join(tmpRoot, "sync-git");
+  fs.mkdirSync(gitRoot, { recursive: true });
+  const bare = path.join(gitRoot, "origin.git");
+  const repoA = path.join(gitRoot, "cloneA");
+  const repoB = path.join(gitRoot, "cloneB");
+
+  const g = (args, cwd) =>
+    execFileSync("git", args, {
+      cwd: cwd || gitRoot,
+      stdio: ["ignore", "pipe", "pipe"],
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "Tester",
+        GIT_AUTHOR_EMAIL: "tester@example.com",
+        GIT_COMMITTER_NAME: "Tester",
+        GIT_COMMITTER_EMAIL: "tester@example.com",
+      },
+    }).trim();
+
+  g(["init", "--bare", "-b", "main", bare], gitRoot);
+  g(["clone", bare, repoA], gitRoot);
+  fs.writeFileSync(path.join(repoA, "site-marker.txt"), "website file must never be touched\n", "utf8");
+  g(["add", "site-marker.txt"], repoA);
+  g(["commit", "-m", "init site"], repoA);
+  g(["push", "origin", "main"], repoA);
+  const mainHeadBefore = g(["rev-parse", "origin/main"], repoA);
+
+  // ج1: pull قبل وجود فرع bot-state لا يفشل وينشئ ملف ذاكرة صحيحاً
+  const pullBeforePush = execFileSync("node", [path.resolve("scripts/sync-bot-state.mjs"), "pull", ".cache/telegram-state.json"], {
+    cwd: repoA,
+    encoding: "utf8",
+    timeout: 15000,
+  });
+  assert.ok(pullBeforePush.includes("ذاكرة البوت"), "pull أولي آمن ويخرج بنجاح");
+
+  const tNow = Date.now();
+  // تشغيل A يحفظ خبره وأهدافه عبر push
+  fs.mkdirSync(path.join(repoA, ".cache"), { recursive: true });
+  const stA = defaultState();
+  stA.sentNews["https://kooora.com/from-A"] = tNow;
+  stA.matchEvents["9001"] = { ts: tNow, kickoffSent: tNow, finalSent: 0, sent: { "evA": tNow } };
+  fs.writeFileSync(path.join(repoA, ".cache/telegram-state.json"), JSON.stringify(stA), "utf8");
+  execFileSync("node", [path.resolve("scripts/sync-bot-state.mjs"), "push", ".cache/telegram-state.json"], {
+    cwd: repoA,
+    encoding: "utf8",
+    timeout: 20000,
+  });
+
+  // تشغيل B (مستنسخ ضحل بعمق 1 تماماً مثل GitHub Actions) يحمل أخباره وأهدافه وصافرة النهاية
+  g(["clone", "--depth", "1", bare, repoB], gitRoot);
+  fs.mkdirSync(path.join(repoB, ".cache"), { recursive: true });
+  const stB = defaultState();
+  stB.sentNews["https://skynews.com/from-B"] = tNow + 1000;
+  stB.matchEvents["9001"] = { ts: tNow + 1000, kickoffSent: 0, finalSent: tNow + 1000, sent: { "evB": tNow + 1000 } };
+  fs.writeFileSync(path.join(repoB, ".cache/telegram-state.json"), JSON.stringify(stB), "utf8");
+  execFileSync("node", [path.resolve("scripts/sync-bot-state.mjs"), "push", ".cache/telegram-state.json"], {
+    cwd: repoB,
+    encoding: "utf8",
+    timeout: 20000,
+  });
+
+  // تشغيل C جديد يجلب فرع bot-state فقط ويقرأ الاتحاد الكامل للذاكرة
+  const repoC = path.join(gitRoot, "cloneC");
+  g(["clone", "--depth", "1", bare, repoC], gitRoot);
+  execFileSync("node", [path.resolve("scripts/sync-bot-state.mjs"), "pull", ".cache/telegram-state.json"], {
+    cwd: repoC,
+    encoding: "utf8",
+    timeout: 20000,
+  });
+  const pulled = JSON.parse(fs.readFileSync(path.join(repoC, ".cache/telegram-state.json"), "utf8"));
+  assert.equal(pulled.sentNews["https://kooora.com/from-A"], tNow, "خبر الجولة A وصل عبر bot-state");
+  assert.equal(pulled.sentNews["https://skynews.com/from-B"], tNow + 1000, "خبر الجولة B وصل عبر bot-state");
+  assert.equal(pulled.matchEvents["9001"].sent.evA, tNow);
+  assert.equal(pulled.matchEvents["9001"].sent.evB, tNow + 1000);
+  assert.equal(pulled.matchEvents["9001"].finalSent, tNow + 1000);
+
+  // نتأكد أن main في origin لم يتغير إطلاقاً وأن فرع bot-state يحوي ملف الذاكرة الواحد فقط (لا ملفات موقع)
+  assert.equal(g(["rev-parse", "origin/main"], repoA), mainHeadBefore, "main لم يُمسّ نهائياً!");
+  const botHead = g(["ls-remote", "origin", "refs/heads/bot-state"], repoC).split(/\s+/)[0];
+  assert.ok(botHead && botHead.length === 40, "فرع bot-state موجود فعلياً في origin");
+  const treeFiles = g(["ls-tree", "-r", "--name-only", botHead], repoC).split("\n").filter(Boolean);
+  assert.deepEqual(treeFiles, ["telegram-state.json"], "فرع bot-state معزول تماماً ويحوي ملف الذاكرة فقط ولا يحوي ملفات الموقع");
+});
+
+await test("حارس وصلة النبضات الواحدة يميّز بدقة بين الوصلات المكتملة والمحرّك النشط ولا يقطع التسليم الطبيعي", async () => {
+  const currentId = 999;
+  assert.equal(
+    hasActiveOtherRun(
+      [
+        { id: 999, status: "in_progress" }, // نحن أنفسنا
+        { id: 990, status: "completed" },   // وصلة سابقة اكتملت بنجاح
+        { id: 989, status: "completed" },   // أو انتهت بحالة أخرى لكن status=completed
+      ],
+      currentId
+    ),
+    false,
+    "لا يُحسب نفس الرن ولا الجولات المكتملة كمحرّك آخر نشط"
+  );
+  assert.equal(hasActiveOtherRun([{ id: 991, status: "in_progress" }], currentId), true, "وجود وصلة in_progress أخرى يمنع التكرار");
+  assert.equal(hasActiveOtherRun([{ id: 991, status: "queued" }], currentId), true, "وجود وصلة في الطابور يمنع التراكم");
+
+  const outFile = path.join(tmpRoot, "guard-output.txt");
+  fs.writeFileSync(outFile, "", "utf8");
+  const prevOut = process.env.GITHUB_OUTPUT;
+  try {
+    process.env.GITHUB_OUTPUT = outFile;
+    const skipped = await runHeartbeatGuard({
+      runId: currentId,
+      maxChecks: 3,
+      sleepMs: 0,
+      fetchRuns: async () => [{ id: 991, status: "in_progress" }],
+    });
+    assert.equal(skipped, true, "يحجب الوصلة الزائدة بعد استمرار وجود محرّك نشط");
+    assert.ok(fs.readFileSync(outFile, "utf8").includes("skip=true"));
+    fs.writeFileSync(outFile, "", "utf8");
+    const skipped2 = await runHeartbeatGuard({
+      runId: currentId,
+      maxChecks: 3,
+      sleepMs: 0,
+      fetchRuns: async () => [{ id: 990, status: "completed" }],
+    });
+    assert.equal(skipped2, false, "يمرّر الوصلة الخلفية بأمان بعد أن تُنهي الوصلة السابقة نفسها");
+    assert.ok(fs.readFileSync(outFile, "utf8").includes("skip=false"));
+  } finally {
+    if (prevOut === undefined) delete process.env.GITHUB_OUTPUT;
+    else process.env.GITHUB_OUTPUT = prevOut;
+  }
 });
 
 fs.rmSync(tmpRoot, { recursive: true, force: true });
