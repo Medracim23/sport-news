@@ -24,7 +24,7 @@ export const siteConfig = {
 
   // ── 2) روابط صفحاتك وقنواتك العامة (لصق الرابط العام آمن تماماً — لا تضع التوكن هنا أبداً!) ──
   // ضع رابط قناتك هنا مثل: https://t.me/your_channel  وسيظهر زر الانضمام للقناة في كل الصفحات تلقائياً
-  telegramUrl: "",
+  telegramUrl: "https://t.me/SportNews2300",
   youtubeUrl: "",
   whatsappChannelUrl: "",
   facebookUrl: "",

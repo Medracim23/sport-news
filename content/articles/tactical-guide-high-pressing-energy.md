@@ -7,6 +7,7 @@ author: "فريق تحرير المدرج"
 image: "/images/news/tactics-chalkboard.jpg"
 imageAlt: "سبورة تكتيكية خضراء عليها مغناطيسات توضح خطة الضغط في كرة القدم"
 featured: false
+evergreen: true
 tags: ["تحليلات", "تكتيك كرة القدم", "الضغط العالي"]
 ---
 
