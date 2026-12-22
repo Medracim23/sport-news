@@ -3064,5 +3064,469 @@ await test("نمو: خدمة النمو لا تُشغّل نفسها في اخت
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+/* ───────────── اختبارات نظام الربح الحقيقي من الإعلانات والرعايات المدفوعة (لا مراهنات ولا إعلانات وهمية ولا نشر بلا موافقة) ───────────── */
+
+import {
+  DEFAULT_ADS_FILE,
+  DEFAULT_AD_GAP_MS,
+  AD_MEMORY_MS,
+  loadSponsoredAds,
+  validateAdShape,
+  validateSponsoredAd,
+  composeSponsoredAdPost,
+  parseAlgiersTimeInput,
+  computeAdRateCard,
+  addSponsoredAdDraft,
+  setSponsoredAdApproved,
+  removeSponsoredAdDraft,
+  runSponsoredAds,
+} from "./lib/monetization.mjs";
+
+function algiersMs(y, mo, d, h, mi = 0) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return Date.parse(`${y}-${pad(mo)}-${pad(d)}T${pad(h)}:${pad(mi)}:00+01:00`);
+}
+
+await test("ملف الإعلانات الافتراضي فارغ تماماً []: لا إعلان وهمي، ولا إعلان مدمج، ولا رسالة مراهنات، وأرباح المعلن تبدأ بصفقة حقيقية يضيفها المستخدم", () => {
+  assert.ok(DEFAULT_ADS_FILE.endsWith("channel-ads.json"));
+  assert.ok(fs.existsSync(DEFAULT_ADS_FILE), "ملف channel-ads.json موجود في المشروع");
+  const rawText = fs.readFileSync(DEFAULT_ADS_FILE, "utf8");
+  const parsed = JSON.parse(rawText);
+  assert.ok(Array.isArray(parsed), "ملف channel-ads.json مصفوفة JSON نقية يمكن تعديلها من الهاتف");
+  assert.equal(parsed.length, 0, "لا نضع أي إعلان تجريبي مفعّل أو وهمي في ملف المستخدم الافتراضي");
+  assert.equal(loadSponsoredAds().length, 0);
+  assert.ok(loadSponsoredAds(path.join(tmpRoot, "missing-ads-file.json")).length === 0, "غياب الملف لا يرمي خطأً ويعيد قائمة فارغة");
+});
+
+await test("فلتر الربح النظيف الصارم: يرفض مراهنات وكازينو وIPTV مقرصن ووعود ربح مضمون وروابط غير https، ويشترط approved:true", () => {
+  const base = { id: "shop-dz-1", text: "خصم خاص من متجر رياضي على أحذية كرة القدم وقمصان الرابطة بجودة عالية", url: "https://shop-dz.example/offer" };
+  const badList = [
+    { ...base, id: "bad-1xbet", text: "سجّل في 1xBet مع مكافأة ترحيبية كبيرة على توقعاتك!" },
+    { ...base, id: "bad-ar-bet", text: "أفضل موقع مراهنات عربي يعطيك بونص مباشر!" },
+    { ...base, id: "bad-casino", text: "اشترك الآن في Casino VIP وأربح ملايين الدولارات" },
+    { ...base, id: "bad-iptv", text: "اشتراك iptv مدى الحياة بسعر رخيص جداً" },
+    { ...base, id: "bad-guaranteed", text: "انضم لقناتي ووعد بتحقيق ربح مضمون 100% كل أسبوع" },
+    { ...base, id: "bad-http", text: base.text, url: "http://insecure-link.com" },
+    { ...base, id: "bad-long-url", text: base.text, url: "https://example.com/" + "a".repeat(300) },
+    { ...base, id: "bad-empty", text: "إعلان" },
+  ];
+  for (const item of badList) {
+    const res = validateSponsoredAd({ ...item, approved: true });
+    assert.equal(res.ok, false, `يجب رفض المحتوى المخالف: ${item.id} (${res.label})`);
+  }
+
+  const cleanShapeOnly = validateSponsoredAd(base); // بدون approved:true
+  assert.equal(cleanShapeOnly.ok, false, "حتى الإعلان النظيف لا يُنشر طالما approved ليست true صراحةً");
+  assert.equal(cleanShapeOnly.reason, "not-approved");
+  const valid = validateSponsoredAd({ ...base, approved: true });
+  assert.equal(valid.ok, true, "متجر رياضي جزائري مشروع ومعتمد بعد الدفع يُقبل");
+
+  const badDate = parseAlgiersTimeInput("ليس-تاريخاً");
+  assert.equal(badDate, null);
+  assert.equal(parseAlgiersTimeInput("2026-12-25 20:30"), "2026-12-25T20:30:00+01:00");
+  assert.equal(parseAlgiersTimeInput("2026-12-25 25:10"), null, "ساعة غير موجودة تُرفض");
+});
+
+await test("قالب «إعلان ممول» شفاف وإلزامي: الوسم أول السطر ولا يمكن إخفاؤه، ونص المعلن مهرّب من HTML، وزر واحد فقط بمسح النص الخطير", () => {
+  const post = composeSponsoredAdPost({
+    id: "brand-x",
+    advertiser: "متجر الخضر <الشلف>",
+    text: "تخفيضات بمناسبة ديربي الجزائر على الأطقم الرياضية! (سعر صفقتنا السري لا يظهر أبداً)",
+    url: "https://example-dz.com/products",
+    buttonText: "تصفح المتجر ⚽",
+  });
+  assert.ok(post.text.startsWith("📢 <b>إعلان ممول</b>\n"), "الوسم الصريح في أول سطر إلزامي");
+  assert.ok(!post.text.includes("<الشلف>"), "وسوم HTML داخل اسم المعلن مُهرّبة لن تُفسد التنسيق");
+  assert.ok(post.payload.link_preview_options && post.payload.link_preview_options.is_disabled === true);
+  const kb = post.payload.reply_markup.inline_keyboard;
+  assert.equal(kb.length, 1, "صف واحد فقط من الأزرار — بلا تكديس ولا تشويش");
+  assert.equal(kb[0].length, 1, "زر واحد فقط للمعلن");
+  assert.equal(kb[0][0].url, "https://example-dz.com/products");
+  assert.equal(kb[0][0].callback_data, undefined);
+
+  const noUrl = composeSponsoredAdPost({ id: "phone-shop", text: "خدمات صيانة شاشات وأجهزة رياضية بأحدث المعدات المعتمدة محلياً في ولايتك اليوم" });
+  assert.ok(noUrl.text.startsWith("📢 <b>إعلان ممول</b>"));
+  assert.equal(noUrl.payload.reply_markup, undefined, "بدون رابط https صالح لا نضع أي زر مكسور");
+});
+
+await test("الجدولة التلقائية المانعة للإزعاج: مسودات approved:false لا تنزل، ولا ليلاً، ولا قبل موعدها، ولا أكثر من إعلان واحد في اليوم الجزائري، وإعلان الغد لا يظهر اليوم", async () => {
+  const dayNow = algiersMs(2026, 12, 25, 20, 30); // 20:30 الجزائر
+  const draftAd = {
+    id: "draft-not-paid",
+    approved: false, // مسودة لم يُدفع لها!
+    text: "هذا نص تجريبي لمسودة غير معتمدة ولا يجب أن يصل أبداً إلى القناة الجماهيرية",
+    publishAt: "2026-12-25T20:00:00+01:00",
+  };
+  const goodAd1 = {
+    id: "real-ad-1",
+    approved: true,
+    advertiser: "مخبزة رياضية تجريبية",
+    text: "عروض نهاية السنة على ملابس التدريب الرياضي الأصلية بأسعار ممتازة وتوصيل متوفر.",
+    url: "https://store.example.com/1",
+    publishAt: "2026-12-25T20:00:00+01:00", // أمس! لا: اليوم 20:00 قبل 30 دقيقة من 20:30 (في نفس اليوم 25 ديسمبر)
+  };
+  // تأكد أن موعد اليوم هو 25 ديسمبر وليس 24
+  assert.equal(Date.parse(goodAd1.publishAt), algiersMs(2026, 12, 25, 20, 0));
+
+  const goodAd2 = { ...goodAd1, id: "real-ad-2", publishAt: "2026-12-25T20:15:00+01:00" };
+  const tomorrowAd = { ...goodAd1, id: "real-ad-tomorrow", publishAt: "2026-12-26T10:00:00+01:00" }; // غداً — لا يجوز نشره اليوم!
+  const yesterdayAd = { ...goodAd1, id: "real-ad-yesterday", publishAt: "2026-12-24T20:00:00+01:00" }; // أمس — إعلان فائت لا يظهر متأخراً!
+
+  const apiCalls = [];
+  const apiFn = async (method, payload) => {
+    apiCalls.push({ method, payload });
+    return { ok: true, data: { message_id: 500 + apiCalls.length } };
+  };
+  let persistCount = 0;
+  const st = defaultState();
+
+  // 1) توجد مسودة + إعلان غد فقط في الساعة 20:30 → 0 إرسال!
+  const r1 = await runSponsoredAds(
+    { state: st, nowMs: dayNow, chatId: "@SportNews2300", persist: () => { persistCount++; } },
+    { ads: [draftAd, tomorrowAd], apiFn }
+  );
+  assert.equal(r1.count, 0);
+  assert.equal(apiCalls.length, 0, "لا تُرسل مسودات غير مدفوعة ولا إعلانات الغد قبل موعدها");
+  assert.deepEqual(st.publishedAds, {});
+
+  // 2) إعلان أمس متأخر + إعلان اليوم المعتمد + مسودة اليوم → يُرسل إعلان اليوم وحده كرسالة مستقلة
+  const r2 = await runSponsoredAds(
+    { state: st, nowMs: dayNow, chatId: "@SportNews2300", persist: () => { persistCount++; } },
+    { ads: [draftAd, yesterdayAd, tomorrowAd, goodAd1, goodAd2], apiFn }
+  );
+  assert.equal(r2.count, 1);
+  assert.equal(apiCalls.length, 1, "أرسل إعلاناً واحداً فقط في هذه الجولة");
+  assert.equal(apiCalls[0].method, "sendMessage");
+  assert.equal(apiCalls[0].payload.chat_id, "@SportNews2300");
+  assert.ok(apiCalls[0].payload.text.startsWith("📢 <b>إعلان ممول</b>"), "الرسالة المستقلة تحمل وسم الإعلان الصريح");
+  assert.equal(st.publishedAds["real-ad-1"], dayNow, "سُجّل المعرّف الصحيح في publishedAds");
+  assert.equal(st.publishedAds["draft-not-paid"], undefined, "لم تُسجّل المسودة");
+  assert.equal(st.publishedAds["real-ad-yesterday"], undefined, "إعلان أمس الفائت لم يُنشر ولم يُسجّل");
+  assert.equal(persistCount, 1);
+  assert.ok(!Object.keys(st).some((k) => k === "sentNews" && Object.keys(st.sentNews).length > 0), "الإعلان لا يدخل ذاكرة الأخبار sentNews أبداً");
+
+  // 3) محاولة إرسال إعلان آخر في نفس اليوم الجزائري ليلاً (23:40) أو في اليوم نفسه مهما مرّ → يُرفض بحد «1 يومياً»
+  const sameDayLater = await runSponsoredAds(
+    { state: st, nowMs: dayNow + 25 * 60 * 1000, chatId: "@SportNews2300", persist: () => {} },
+    { ads: [goodAd2], apiFn }
+  );
+  assert.equal(sameDayLater.count, 0, "إعلان واحد فقط في اليوم حتى لو مرّ وقت قليل");
+  assert.equal(apiCalls.length, 1);
+
+  // 4) ساعات الليل (01:00 صباحاً بتوقيت الجزائر) لا نشر فيها إطلاقاً حتى لو كان إعلان معتمد يومه وموعده قد مضى
+  const nightMs = algiersMs(2026, 12, 26, 1, 0);
+  const nightAd = { ...goodAd1, id: "night-ad", publishAt: "2026-12-26T00:30:00+01:00" };
+  const rNight = await runSponsoredAds({ state: st, nowMs: nightMs, persist: () => {} }, { ads: [nightAd], apiFn });
+  assert.equal(rNight.count, 0, "لا إعلانات مزعجة الساعة الواحدة صباحاً");
+  assert.equal(apiCalls.length, 1);
+
+  // 5) اليوم التالي في النهار (الساعة 12:00) مع إعلان غد الذي صار اليوم، لكن الفاصل من إعلان أمس يجب أن يحترمه (20.5 ساعة > 10 ساعات فبمرّ!)
+  const nextDayMs = algiersMs(2026, 12, 26, 12, 0);
+  // ثبت الإعلان الأول في يوم غير البارحة لكي لا يمنعه قاعدة «لا إعلان في نفس اليوم الجزائري»:
+  st.publishedAds["real-ad-1"] = algiersMs(2026, 12, 24, 21, 0); // أمس الساعة 21:00
+  const rDayAfter = await runSponsoredAds({ state: st, nowMs: nextDayMs, persist: () => {} }, { ads: [tomorrowAd], apiFn });
+  assert.equal(rDayAfter.count, 1, "في يومه الجديد (اليوم) وبين 9 و23 وبفاصل > 10 ساعات عن أمس ينزل الإعلان");
+  assert.equal(st.publishedAds["real-ad-tomorrow"], nextDayMs);
+});
+
+await test("أمان dryRun وصمود الفشل الشبكي وذاكرة mergeStates/pruneState/loadState للإعلانات المدفوعة", async () => {
+  const tNow = algiersMs(2026, 12, 25, 18, 0);
+  const ad = {
+    id: "dry-ad",
+    approved: true,
+    text: "منشور رعاية تجريبي يظهر في المعاينة الآمنة فقط دون أن يُرسل إلى تيليجرام الآن",
+    publishAt: "2026-12-25T17:30:00+01:00",
+  };
+  let called = 0;
+  let persisted = 0;
+  const apiFn = async () => { called++; return { ok: true, data: { message_id: 77 } }; };
+  const stDry = defaultState();
+  const snapshot = JSON.stringify(stDry);
+
+  const dryRes = await runSponsoredAds(
+    { state: stDry, nowMs: tNow, dryRun: true, persist: () => { persisted++; } },
+    { ads: [ad], apiFn }
+  );
+  assert.equal(dryRes.count, 1);
+  assert.equal(dryRes.items[0].messageId, null);
+  assert.equal(called, 0, "dryRun لا يستدعي apiFn نهائياً");
+  assert.equal(persisted, 0, "dryRun لا يستدعي persist");
+  assert.equal(JSON.stringify(stDry), snapshot, "dryRun لا يغيّر state حرفياً");
+
+  // فشل API يُلتقط بهدوء ولا يحفظ المعرّف كأنه نُشر ولا يستدعي persist
+  const failApi = async () => { throw new Error("ETIMEDOUT simulated"); };
+  const stFail = defaultState();
+  const failRes = await runSponsoredAds({ state: stFail, nowMs: tNow, persist: () => { persisted++; } }, { ads: [ad], apiFn: failApi });
+  assert.equal(failRes.count, 0);
+  assert.deepEqual(stFail.publishedAds, {});
+  assert.equal(persisted, 0);
+
+  // دمج الحالة وتقليمها وتحميلها من القرص
+  const sa = { ...defaultState(), publishedAds: { "ad-a": tNow, "ad-old": tNow - 10 * 24 * 3600 * 1000 } };
+  const sb = { ...defaultState(), publishedAds: { "ad-a": tNow - 5000, "ad-b": tNow - 1000 } };
+  const merged = mergeStates(sa, sb);
+  assert.equal(merged.publishedAds["ad-a"], tNow, "mergeStates يحتفظ بأحدث طابع لنفس الإعلان");
+  assert.equal(merged.publishedAds["ad-b"], tNow - 1000, "mergeStates يجمع مفاتيح الجهتين حتى لا يتكرر الإعلان بين الجولات");
+
+  const oldEntryMs = tNow - AD_MEMORY_MS - 1000;
+  merged.publishedAds["ad-too-old"] = oldEntryMs;
+  pruneState(merged, tNow);
+  assert.equal(merged.publishedAds["ad-too-old"], undefined, "pruneState يمسح فقط سجلات أقدم من سنة كاملة");
+  assert.ok(merged.publishedAds["ad-a"] && merged.publishedAds["ad-b"]);
+
+  const stFile = path.join(tmpRoot, "ad-state.json");
+  fs.writeFileSync(stFile, JSON.stringify(merged), "utf8");
+  const loaded = (await import("./telegram-autopost.mjs")).loadState(stFile);
+  assert.equal(loaded.publishedAds["ad-a"], tNow, "loadState يحافظ على publishedAds من ملف الحالة");
+});
+
+await test("إدارة المعلنين عبر سكربت سهل + mode=ad في runAutopost ينشر المُعتمد فقط (مستقلاً عن الأخبار ودون كشف سعر الصفقة الداخلي ولا يعيد نشره)", async () => {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, "ads-cli-"));
+  const adsFile = path.join(dir, "channel-ads.json");
+
+  // يُضاف كمسودة غير معتمدة حتى مع تمرير موعد مستقبلي وقيمة الصفقة!
+  const draft = addSponsoredAdDraft(adsFile, {
+    id: "Shop-MCA-1",
+    advertiser: "متجر الشباب الرياضي",
+    text: "عرض خاص لجماهير الكرة في الجزائر: تيشيرتات أصلية وكرة قدم بجودة احترافية مع توصيل سريع.",
+    url: "https://mca-shop.example.com",
+    buttonText: "اطلب الآن",
+    at: "2026-12-25 20:30",
+    priceDzd: 2500,
+  });
+  assert.equal(draft.id, "shop-mca-1", "يُوحّد المعرّف بالأحرف الصغيرة");
+  assert.equal(draft.approved, false, "كل إعلان جديد يبدأ كمسودة حتى تستلم ثمنه وتعتمدها");
+  assert.equal(draft.publishAt, "2026-12-25T20:30:00+01:00");
+
+  // لا يمكن إضافة إعلان مراهنات حتى بالأمر المباشر!
+  assert.throws(() => addSponsoredAdDraft(adsFile, {
+    id: "bet-bad",
+    text: "مكافأة قمار ومراهنات رياضية مجانية الآن فقط اضغط الرابط",
+    url: "https://bet365.example.com",
+  }), /مراهنات|مقامرة/i);
+
+  // المسودة لا يمكن تشغيلها حتى في mode=ad اليدوي ما لم تعتمدها!
+  const draftResult = await runAutopost({
+    mode: "ad", adId: "shop-mca-1", dryRun: true, nowMs: algiersMs(2026, 12, 25, 20, 30),
+    adsFile, state: defaultState(), skipSave: true,
+  });
+  assert.equal(draftResult.ok, false);
+  assert.equal(draftResult.newsCount, 0);
+  assert.ok(draftResult.notes.some((n) => n.includes("مسودة")), "يوضح لك أنه مسودة غير معتمدة");
+
+  // اعتماده بعد استلام المال + list + price
+  const approved = setSponsoredAdApproved(adsFile, "shop-mca-1", true);
+  assert.equal(approved.approved, true);
+  const rateSmall = computeAdRateCard({ views24h: 40 });
+  const rateBig = computeAdRateCard({ views24h: 2000 });
+  assert.ok(rateSmall.suggestedDzd < rateBig.suggestedDzd, "سعر المنشور يتدرج صعوداً مع متوسط المشاهدات الفعلية");
+  assert.ok(rateBig.minDzd < rateBig.maxDzd);
+
+  // نشر يدوي فعلي عبر runAutopost({mode:"ad"}) مع mock لـfetch داخل try/finally (لا أي شبكة خارج!)
+  const stFile = path.join(dir, "state.json");
+  const origFetch = globalThis.fetch;
+  const netCalls = [];
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    assert.ok(u.includes("api.telegram.org"), `ممنوع أي شبكة غير تيليجرام في اختبار الربح: ${u}`);
+    const body = init && init.body ? JSON.parse(String(init.body)) : {};
+    netCalls.push({ u, body });
+    return mockResp(200, { ok: true, result: { message_id: 909 } });
+  };
+  let r1, r2, rAfterApproveLive;
+  try {
+    r1 = await runAutopost({
+      mode: "ad", adId: "shop-mca-1", nowMs: algiersMs(2026, 12, 25, 20, 35),
+      adsFile, stateFile: stFile, chatId: "@SportNews2300",
+    });
+    r2 = await runAutopost({
+      mode: "ad", adId: "shop-mca-1", nowMs: algiersMs(2026, 12, 25, 21, 0),
+      adsFile, stateFile: stFile, chatId: "@SportNews2300",
+    });
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  assert.equal(r1.ok, true);
+  assert.equal(r1.type, "ad");
+  assert.equal(r1.count, 1);
+  assert.equal(r1.newsCount, 0, "نشر الإعلان لا يُحسب ضمن أخبار القناة");
+  assert.equal(r1.items.length, 1, "منشور الإعلان منشور مستقل واحد بلا أي خبر مرافق له");
+  assert.equal(netCalls.length, 1, "رسالة واحدة فقط أُرسلت لتيليجرام");
+  assert.ok(netCalls[0].u.endsWith("/sendMessage"), "الإعلان يُرسل عبر sendMessage مستقل");
+  assert.equal(netCalls[0].body.chat_id, "@SportNews2300");
+  assert.ok(netCalls[0].body.text.includes("إعلان ممول"));
+  assert.ok(!netCalls[0].body.text.includes("2500"), "سعر الصفقة الذي يدفعه المعلن سرّك أنت ولا يظهر أبداً في المنشور!");
+  assert.equal(netCalls[0].body.reply_markup.inline_keyboard[0][0].url, "https://mca-shop.example.com");
+
+  const savedOnDisk = JSON.parse(fs.readFileSync(stFile, "utf8"));
+  assert.ok(savedOnDisk.publishedAds && savedOnDisk.publishedAds["shop-mca-1"] > 0, "حُفظ إيصال النشر في ملف الحالة");
+
+  // الجولة الثانية رُفضت ولم تُرسل شيئاً لأن نفس الإعلان لا يتكرر أبداً
+  assert.equal(r2.ok, false);
+  assert.equal(r2.count, 0);
+  assert.equal(netCalls.length, 1, "نفس الإعلان لا يُرسل مرتين أبداً");
+  assert.ok(r2.notes.some((n) => n.includes("سبق نشره")), "يخبرك بوضوح أن الإعلان نُشر من قبل");
+
+  // الحذف ينظّف الملف
+  removeSponsoredAdDraft(adsFile, "shop-mca-1");
+  assert.equal(loadSponsoredAds(adsFile).length, 0);
+});
+
+import { createStarSubscriptionLink, validateStarSubscriptionInput } from "./lib/monetization.mjs";
+import { runMonetizeCli } from "./monetize.mjs";
+
+async function runMonetizeCliSafe(chatInput) {
+  return runMonetizeCli(["star-link", "--chat", chatInput, "--stars", "100", "--dry-run"], {
+    apiFn: async () => { throw new Error("should never reach network"); },
+  });
+}
+
+await test("روابط الاشتراك الشهري بالنجوم (Star Subscriptions) لقناة خاصة فرعية: تحمي @SportNews2300 العامة، وقيم 30 يوماً الرسمية، وأخطاء واضحة للصلاحيات", async () => {
+  // 1) قناتك الرئيسية العامة محمية مهما كانت صيغة كتابة المعرف — لا يمرّ أي اتصال شبكي!
+  for (const mainVariant of ["@SportNews2300", "@sportnews2300", "https://t.me/SportNews2300", "t.me/sportnews2300", "sportnews2300"]) {
+    const guardRes = await runMonetizeCliSafe(mainVariant);
+    assert.equal(guardRes.ok, false, `يجب منع إنشاء اشتراك على القناة العامة عبر: ${mainVariant}`);
+    assert.match(guardRes.error, /@SportNews2300|العامة|خاصة/);
+  }
+  assert.equal(validateStarSubscriptionInput({ chatId: "@SportNews2300", priceStars: 100 }).ok, false);
+  assert.equal(validateStarSubscriptionInput({ chatId: "@vip-dz-test", priceStars: 0 }).ok, false, "السعر 0 مرفوض");
+  assert.equal(validateStarSubscriptionInput({ chatId: "@vip-dz-test", priceStars: 10001 }).ok, false, "أكثر من 10000 نجمة مرفوض");
+  assert.equal(validateStarSubscriptionInput({ chatId: "@vip-dz-test", priceStars: 10.5 }).ok, false, "الكسور العشرية مرفوضة في السعر");
+
+  // 2) dryRun لا يلمس الشبكة ولا apiFn
+  let apiCalled = 0;
+  const dryRes = await createStarSubscriptionLink(
+    { chatId: "@vip-dz-test", priceStars: 200, name: "اشتراك شهري الدرجة الأولى" },
+    { dryRun: true, apiFn: async () => { apiCalled++; return { ok: true }; } }
+  );
+  assert.equal(dryRes.ok, true);
+  assert.equal(dryRes.dryRun, true);
+  assert.equal(dryRes.payload.chat_id, "@vip-dz-test");
+  assert.equal(dryRes.payload.subscription_period, 2592000);
+  assert.equal(dryRes.payload.subscription_price, 200);
+  assert.equal(apiCalled, 0);
+
+  // 3) استدعاء ناجح عبر fetch mock محصور بتيليجرام فقط داخل try/finally
+  const origFetchStar = globalThis.fetch;
+  const seenUrls = [];
+  let seenBody = null;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    assert.ok(u.includes("api.telegram.org"), `لا اتصال خارج تيليجرام: ${u}`);
+    seenUrls.push(u);
+    seenBody = JSON.parse(String(init.body));
+    return mockResp(200, { ok: true, result: { invite_link: "https://t.me/+AbCdEfGhIjKlMnOp", name: "اشتراك شهري الدرجة الأولى", subscription_period: 2592000, subscription_price: 200 } });
+  };
+  let realRes, deniedRes;
+  try {
+    realRes = await createStarSubscriptionLink({ chatId: "@vip-dz-test", priceStars: 200, name: "اشتراك شهري الدرجة الأولى" });
+    // محاكاة حالة يرفض فيها تيليجرام بسبب نقص صلاحية can_invite_users:
+    globalThis.fetch = async (url) => {
+      assert.ok(String(url).includes("api.telegram.org"));
+      return mockResp(200, { ok: false, description: "Bad Request: BOT_NOT_MEMBER_OR_NOT_ENOUGH_RIGHTS" });
+    };
+    deniedRes = await createStarSubscriptionLink({ chatId: "@vip-dz-test", priceStars: 200 });
+  } finally {
+    globalThis.fetch = origFetchStar;
+  }
+
+  assert.equal(realRes.ok, true);
+  assert.equal(realRes.inviteLink, "https://t.me/+AbCdEfGhIjKlMnOp");
+  assert.equal(realRes.subscriptionPeriodSec, 2592000, "مدة الاشتراك 30 يوماً بالضبط كما يشترط تيليجرام");
+  assert.equal(seenUrls.length, 1);
+  assert.ok(seenUrls[0].endsWith("/createChatSubscriptionInviteLink"), "تم استدعاء طريقة createChatSubscriptionInviteLink الرسمية");
+  assert.equal(seenBody.subscription_period, 2592000);
+  assert.equal(seenBody.subscription_price, 200);
+  assert.equal(seenBody.name, "اشتراك شهري الدرجة الأولى");
+
+  assert.equal(deniedRes.ok, false);
+  assert.ok(typeof deniedRes.hint === "string" && deniedRes.hint.includes("دعوة المستخدمين"), "رسالة المساعدة تخبر المالك كيف يعطي البوت صلاحية الدعوة خطوة بخطوة");
+});
+
+await test("تكامل المحرك مع الإعلانات الممولة: عندها تُنشر كرسالة مستقلة بعد الأخبار ولا تدخل قالب الخبر ولا عدّاد newsCount، وبدون enableAds في اختبارات RSS لا تظهر", async () => {
+  const nowMs = algiersMs(2026, 12, 27, 15, 0); // 15:00 الجزائر — ساعة نهارية نشطة
+  const pubIso = "2026-12-27T14:30:00+01:00"; // قبل الموعد بنصف ساعة في نفس اليوم
+  const paidAd = {
+    id: "integr-ad-1",
+    approved: true,
+    advertiser: "متجر أطقم رياضية تجريبي",
+    text: "تخفيض خاص بنسبة 25% على قمصان الأندية الرياضية الأصلية طوال الأسبوع الحالي فقط لزوار المحل.",
+    url: "https://sponsor-offer.example.com/deal",
+    buttonText: "رابط العرض",
+    publishAt: pubIso,
+  };
+  const rssFixture = [{
+    title: "ليفربول يستعد لمواجهة تشيلسي في قمة البريميرليغ الأسبوع الحالي",
+    summary: "قمة كرة قدم مرتقبة في الدوري الإنجليزي الممتاز بين الفريقين على ملعب آنفيلد.",
+    link: "https://www.kooora.com/integration-news-ad-test-1",
+    canonicalLink: "https://www.kooora.com/integration-news-ad-test-1",
+    timestamp: nowMs - 100000,
+    categories: [],
+    imageUrl: "",
+    source: "كووورة",
+    kind: "football",
+  }];
+
+  // (أ) وجود rssItems بلا enableAds: لا يرسل أي إعلان (حماية اختبارات الأخبار وضمان القنوات النظيفة افتراضياً!)
+  const rOff = await runAutopost({
+    mode: "auto", rssItems: rssFixture, fetchBodies: false, includeStatements: false,
+    skipMatchCoverage: true, skipVideos: true, skipGrowth: true, skipOfficialLive: true,
+    ads: [paidAd], nowMs, stateFile: path.join(tmpRoot, "ads-int-off.json"), chatId: "@SportNews2300", dryRun: true,
+  });
+  assert.equal(rOff.sponsoredAdCount, 0, "بلا enableAds (أو في الجولات الحية بلا rssItems) لا تتدخل الإعلانات في اختبارات rssItems");
+
+  // (ب) مع enableAds:true على محاكاة جولة حية + fetch mock لتيليجرام فقط: خبر واحد منشور مع قالبه الخاص + إعلان واحد مستقل بعده
+  const stFileInt = path.join(tmpRoot, "ads-int-on.json");
+  const origFetchInt = globalThis.fetch;
+  const sentBodies = [];
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    assert.ok(u.includes("api.telegram.org"), `ممنوع أي اتصال شبكي خارجي في اختبار التكامل: ${u}`);
+    if (u.endsWith("/sendMessage")) {
+      sentBodies.push(JSON.parse(String(init.body)));
+    }
+    return mockResp(200, { ok: true, result: { message_id: 700 + sentBodies.length } });
+  };
+  let rOn;
+  try {
+    rOn = await runAutopost({
+      mode: "auto", enableAds: true, ads: [paidAd],
+      rssItems: rssFixture, fetchBodies: false, includeStatements: false,
+      skipMatchCoverage: true, skipVideos: true, skipGrowth: true, skipOfficialLive: true,
+      nowMs, stateFile: stFileInt, chatId: "@SportNews2300",
+    });
+  } finally {
+    globalThis.fetch = origFetchInt;
+  }
+
+  assert.equal(rOn.ok, true);
+  assert.equal(rOn.newsCount, 1, "خبر الكرة نُشر بالعدد الصحيح دون تدخل الإعلان في عدّاد الأخبار");
+  assert.equal(rOn.sponsoredAdCount, 1, "الإعلان الممول المعتمد نُشر كرسالة مستقلة في الجولة الحية");
+  assert.equal(sentBodies.length, 2, "رسالتان مستقلتان فقط: رسالة الخبر ثم رسالة الإعلان (لا دمج بينهما!)");
+
+  const adMsg = sentBodies.find((m) => String(m.text || "").startsWith("📢 <b>إعلان ممول</b>"));
+  const newsMsg = sentBodies.find((m) => m !== adMsg);
+  assert.ok(adMsg && newsMsg, "رسالة إعلان مستقلة ورسالة خبر مستقلة وُجدتا فعلاً");
+  assert.ok(!newsMsg.text.includes("إعلان ممول"), "منشور الخبر لا يحمل أي وسم إعلان");
+  assert.ok(!newsMsg.text.includes("sponsor-offer.example.com") && !newsMsg.text.includes("رابط العرض"), "رابط المعلن وزره لم يتسرّبا إلى منشور الخبر");
+  assert.equal(newsMsg.reply_markup, undefined, "منشور الخبر لا يحمل أزرار إعلان المعلن");
+
+  assert.ok(adMsg.text.startsWith("📢 <b>إعلان ممول</b>"), "رسالة الإعلان منفصلة وموسومة بوضوح في أولها");
+  assert.ok(adMsg.text.includes(paidAd.text.slice(0, 25)), "نص المعلن موجود في رسالته الخاصة");
+  assert.equal(adMsg.reply_markup.inline_keyboard[0][0].url, "https://sponsor-offer.example.com/deal");
+
+  // الجولة التالية بعد 20 دقيقة في نفس اليوم لا تعيد نشر الإعلان لأنه مُسجّل بالفعل
+  const beforeSecondRunCount = sentBodies.length;
+  const rSecond = await runAutopost({
+    mode: "auto", enableAds: true, ads: [paidAd],
+    rssItems: [], fetchBodies: false, includeStatements: false,
+    skipMatchCoverage: true, skipVideos: true, skipGrowth: true, skipOfficialLive: true,
+    nowMs: nowMs + 20 * 60 * 1000, stateFile: stFileInt, chatId: "@SportNews2300",
+  });
+  assert.equal(rSecond.sponsoredAdCount, 0, "نفس الإعلان المدفوع لا يتكرر في الجولة الموالية من السحابة");
+  assert.equal(sentBodies.length, beforeSecondRunCount, "لم تصل أي رسالة تكرارية إضافية إلى القناة");
+});
+
 fs.rmSync(tmpRoot, { recursive: true, force: true });
 console.log(`\n🎉 جميع الاختبارات (${passed}) نجحت بنجاح! أخبار القناة تُنشر مختصرة ومريحة في منشور واحد (القصيرة كاملة والطويلة ~450–700 حرف حقائق فقط بلا حشو ولا متابعة)، وتشكيلات وأحداث بلا تكرار، وفيديوهات أهداف ومقاطع كروية أصلية MP4 داخل القناة.`);

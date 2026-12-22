@@ -9,7 +9,8 @@
     "start": "node scripts/serve-static.mjs",
     "typecheck": "tsc --noEmit",
     "test:telegram": "node scripts/test-telegram.mjs",
-    "new-article": "node scripts/new-article.mjs"
+    "new-article": "node scripts/new-article.mjs",
+    "monetize": "node scripts/monetize.mjs"
   },
   "dependencies": {
     "@fontsource-variable/cairo": "^5.3.1",
