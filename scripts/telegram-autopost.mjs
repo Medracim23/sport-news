@@ -178,6 +178,85 @@ export function saveState(filePath, state) {
   fs.writeFileSync(filePath, JSON.stringify(state, null, 2), "utf8");
 }
 
+/**
+ * دمج حالتي ذاكرة (مثلاً: ذاكرة الجولة المستمرة + ذاكرة تشغيل يدوي أو فرع bot-state) دون فقدان أي خبر أو هدف أو تشكيلة سُجّلت.
+ * القاعدة: اتحاد المفاتيح مع أحدث طابع زمني، ودمج مفاتيح الأحداث المرسلة داخل كل مباراة، والحفاظ على finalSent حتى لا تُعاد صافرة النهاية.
+ */
+export function mergeStates(a, b) {
+  const norm = (raw) => {
+    const base = defaultState();
+    if (!raw || typeof raw !== "object") return base;
+    return {
+      ...base,
+      sentNews: raw.sentNews && typeof raw.sentNews === "object" ? raw.sentNews : {},
+      failedBodyLinks: raw.failedBodyLinks && typeof raw.failedBodyLinks === "object" ? raw.failedBodyLinks : {},
+      sentNewsTitles: Array.isArray(raw.sentNewsTitles) ? raw.sentNewsTitles.filter((x) => x && x.title) : [],
+      lineups: raw.lineups && typeof raw.lineups === "object" ? raw.lineups : {},
+      matchEvents: raw.matchEvents && typeof raw.matchEvents === "object" ? raw.matchEvents : {},
+      quotes: raw.quotes && typeof raw.quotes === "object" ? raw.quotes : {},
+      articleSentAt: raw.articleSentAt && typeof raw.articleSentAt === "object" ? raw.articleSentAt : {},
+      tipSentAt: raw.tipSentAt && typeof raw.tipSentAt === "object" ? raw.tipSentAt : {},
+      lastArticleCategory: typeof raw.lastArticleCategory === "string" ? raw.lastArticleCategory : "",
+      lastRunAt: raw.lastRunAt || null,
+    };
+  };
+  const sa = norm(a);
+  const sb = norm(b);
+  const out = defaultState();
+
+  const mergeTsMap = (m1, m2) => {
+    const res = {};
+    for (const src of [m1, m2]) {
+      for (const [k, v] of Object.entries(src || {})) {
+        const n = Number(v);
+        if (Number.isFinite(n) && n > 0) res[k] = Math.max(Number(res[k] || 0), n);
+      }
+    }
+    return res;
+  };
+
+  out.sentNews = mergeTsMap(sa.sentNews, sb.sentNews);
+  out.failedBodyLinks = mergeTsMap(sa.failedBodyLinks, sb.failedBodyLinks);
+  out.lineups = mergeTsMap(sa.lineups, sb.lineups);
+  out.quotes = mergeTsMap(sa.quotes, sb.quotes);
+  out.articleSentAt = mergeTsMap(sa.articleSentAt, sb.articleSentAt);
+  out.tipSentAt = mergeTsMap(sa.tipSentAt, sb.tipSentAt);
+
+  const titlesMap = new Map();
+  for (const e of [...sa.sentNewsTitles, ...sb.sentNewsTitles]) {
+    const t = String(e.title || "").trim();
+    const ts = Number(e.ts || 0);
+    if (!t || !Number.isFinite(ts)) continue;
+    const prev = titlesMap.get(t);
+    if (!prev || ts >= prev.ts) titlesMap.set(t, { title: e.title, ts });
+  }
+  out.sentNewsTitles = [...titlesMap.values()].sort((x, y) => x.ts - y.ts);
+
+  out.matchEvents = {};
+  const matchIds = new Set([...Object.keys(sa.matchEvents), ...Object.keys(sb.matchEvents)]);
+  for (const id of matchIds) {
+    const ea = sa.matchEvents[id] && typeof sa.matchEvents[id] === "object" ? sa.matchEvents[id] : {};
+    const eb = sb.matchEvents[id] && typeof sb.matchEvents[id] === "object" ? sb.matchEvents[id] : {};
+    out.matchEvents[id] = {
+      ...ea,
+      ...eb,
+      ts: Math.max(Number(ea.ts || 0), Number(eb.ts || 0)),
+      kickoffSent: Math.max(Number(ea.kickoffSent || 0), Number(eb.kickoffSent || 0)),
+      finalSent: Math.max(Number(ea.finalSent || 0), Number(eb.finalSent || 0)),
+      sent: mergeTsMap(ea.sent, eb.sent),
+    };
+  }
+
+  const ta = Date.parse(sa.lastRunAt || "") || 0;
+  const tb = Date.parse(sb.lastRunAt || "") || 0;
+  out.lastRunAt = tb >= ta ? (sb.lastRunAt || sa.lastRunAt) : sa.lastRunAt;
+  out.lastArticleCategory =
+    tb >= ta
+      ? sb.lastArticleCategory || sa.lastArticleCategory
+      : sa.lastArticleCategory || sb.lastArticleCategory;
+  return out;
+}
+
 /* ───────────── جلب الأخبار من المصادر ───────────── */
 
 export async function fetchAllRssItems(sources = RSS_SOURCES, options = {}) {

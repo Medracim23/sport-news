@@ -1,0 +1,176 @@
+name: محرك النبضات التلقائي الدائم
+
+# لماذا هذا الملف موجود؟
+# جدولة GitHub الرسمية (event=schedule) تعاني خللاً مثبتاً ومستمراً لدى حسابات كثيرة منذ أغسطس 2026 وحتى ديسمبر 2026:
+# في هذا المستودع كانت جولات schedule = 0 خلال أكثر من 5 ساعات رغم أن الجدولة كل 10 دقائق وحالة الـworkflow هي active،
+# بينما جولات workflow_dispatch تنطلق فوراً في ثوانٍ (حسب توثيق GitHub الرسمي: أحداث workflow_dispatch تُنشئ جولات دائماً حتى بتوكن GITHUB_TOKEN).
+#
+# كيف يعمل هذا المحرّك دون أي تدخل من المستخدم ودون فتح الدردشة؟
+#   • ينبض كل 10 دقائق داخل خوادم GitHub المجانية (المستودع عام): أخبار كاملة المتن داخل القناة + التشكيلات الرسمية + الأحداث والتصريحات الحقيقية.
+#   • كل وصلة (run) تعمل نحو 4 ساعات (25 نبضة بفاصل 10 دقائق) ثم تُطلق بنفسها الوصلةَ التالية عبر workflow_dispatch باستخدام GITHUB_TOKEN وتنهي عملها بنجاح (سلسلة لا تنقطع).
+#   • يتشارك ذاكرة منع التكرار مع التشغيل اليدوي (telegram-auto.yml) عبر فرع git معزول اسمه bot-state + actions cache (لا يمسّ main ولا أي ملف من ملفات الموقع).
+#   • بطاقات المهارات الـ48 ومقالات الموقع لا تُنشر هنا أبداً — تبقى يدوية فقط عبر telegram-auto.yml كما طلب المستخدم.
+
+on:
+  workflow_dispatch:
+    inputs:
+      one_shot:
+        description: "تشغيل جولة واحدة فقط الآن دون دخول حلقة النبضات ودون تسليم الشعلة (للاختبار السريع)"
+        type: boolean
+        required: false
+        default: false
+      loop_minutes:
+        description: "مدة وصلة النبضات بالدقائق قبل تسليم الشعلة للوصلة التالية (الافتراضي 250 دقيقة ≈ 4 ساعات)"
+        type: string
+        required: false
+        default: "250"
+      interval_minutes:
+        description: "الفاصل بين جولات النشر بالدقائق (الافتراضي 10، والحد الأدنى 5 دقائق حمايةً للقناة)"
+        type: string
+        required: false
+        default: "10"
+
+permissions:
+  contents: write # فقط لكتابة ملف الذاكرة الواحد داخل فرع bot-state المعزول
+  actions: write  # فقط لإطلاق الوصلة التالية من هذا الـworkflow نفسه عبر workflow_dispatch
+
+jobs:
+  heartbeat-loop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+
+    steps:
+      - name: جلب كود المشروع من main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: فحص توكن البوت في الخزنة
+        id: check
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          if [ -n "$TG_TOKEN" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::سر TELEGRAM_BOT_TOKEN غير موجود — المحرك لن يرسل شيئاً."
+          fi
+
+      - name: التأكد من أنه لا يعمل محرّك نبضات آخر (منع التكرار بين الوصلات)
+        id: guard
+        if: steps.check.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/heartbeat-guard.mjs
+
+      - name: استرجاع ذاكرة الأخبار والتشكيلات والأحداث من الكاش
+        if: steps.check.outputs.ready == 'true' && steps.guard.outputs.skip != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/telegram-state.json
+          key: tg-state-${{ github.run_id }}
+          restore-keys: |
+            tg-state-
+
+      - name: دمج ذاكرة فرع bot-state مع الذاكرة المسترجعة
+        if: steps.check.outputs.ready == 'true' && steps.guard.outputs.skip != 'true'
+        run: timeout 40s node scripts/sync-bot-state.mjs pull .cache/telegram-state.json || true
+
+      - name: حلقة النبضات التلقائية كل 10 دقائق داخل هذه الوصلة
+        if: steps.check.outputs.ready == 'true' && steps.guard.outputs.skip != 'true'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SITE_URL: ${{ vars.SITE_URL }}
+          STATE_FILE: .cache/telegram-state.json
+          LOOP_MIN_INPUT: ${{ inputs.loop_minutes || '250' }}
+          INTERVAL_MIN_INPUT: ${{ inputs.interval_minutes || '10' }}
+          ONE_SHOT: ${{ inputs.one_shot }}
+        run: |
+          set +e
+          INTERVAL_MIN=$(printf "%s" "${INTERVAL_MIN_INPUT:-10}" | tr -cd '0-9')
+          LOOP_MIN=$(printf "%s" "${LOOP_MIN_INPUT:-250}" | tr -cd '0-9')
+          INTERVAL_MIN=${INTERVAL_MIN:-10}
+          LOOP_MIN=${LOOP_MIN:-250}
+          [ "$INTERVAL_MIN" -lt 5 ] && INTERVAL_MIN=5
+          [ "$INTERVAL_MIN" -gt 60 ] && INTERVAL_MIN=60
+          [ "$LOOP_MIN" -lt 1 ] && LOOP_MIN=1
+          [ "$LOOP_MIN" -gt 300 ] && LOOP_MIN=300
+
+          MAX_TICKS=$(( (LOOP_MIN + INTERVAL_MIN - 1) / INTERVAL_MIN ))
+          [ "$MAX_TICKS" -lt 1 ] && MAX_TICKS=1
+          if [ "$ONE_SHOT" = "true" ]; then
+            MAX_TICKS=1
+            LOOP_MIN=1
+          fi
+          INTERVAL_SEC=$(( INTERVAL_MIN * 60 ))
+          START_TS=$(date +%s)
+          mkdir -p .cache
+
+          echo "### محرك النبضات: ستعمل ${MAX_TICKS} جولة بفاصل ${INTERVAL_MIN} دقائق" >> "$GITHUB_STEP_SUMMARY"
+          for (( i=0; i<MAX_TICKS; i++ )); do
+            if [ "$ONE_SHOT" != "true" ]; then
+              TARGET=$(( START_TS + i * INTERVAL_SEC ))
+              NOW=$(date +%s)
+              if [ "$TARGET" -gt "$NOW" ]; then
+                echo "الانتظار $(( TARGET - NOW )) ثانية حتى الجولة رقم $(( i + 1 )) في $(date -u -d "@$TARGET" +%H:%M:%S) UTC..."
+                sleep "$(( TARGET - NOW ))" || true
+              fi
+            fi
+
+            echo "=== جولة نبضة رقم $(( i + 1 ))/$MAX_TICKS عند $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+
+            # سحب أي أخبار نشرها تشغيل يدوي أخيراً حتى لا نعيدها
+            timeout 40s node scripts/sync-bot-state.mjs pull .cache/telegram-state.json || true
+
+            # تحديث كود السكربتات لأحدث نسخة على main (.cache محمية في .gitignore ولا تمسّها)
+            git fetch --quiet --depth=1 origin main && git reset --hard FETCH_HEAD >/dev/null || true
+
+            # النشر الفعلي بالوضع التلقائي المعتاد (أخبار كاملة ≤12 ساعة بلا روابط ولا بطاقة كاتب + تشكيلات رسمية + أحداث وتصريحات)
+            timeout --kill-after=15s 480s node scripts/telegram-autopost.mjs --mode=auto --max-news=4
+            RC=$?
+            if [ "$RC" -ne 0 ]; then
+              echo "::warning::الجولة رقم $(( i + 1 )) أعادت رمز خروج $RC — يتم حفظ الذاكرة والاستمرار بالنبضات التالية تلقائياً."
+            fi
+
+            # حفظ الذاكرة فوراً في فرع bot-state لتستخدمها الجولات التالية والتشغيل اليدوي
+            timeout 65s node scripts/sync-bot-state.mjs push .cache/telegram-state.json || true
+          done
+
+          echo "انتهت جولات هذه الوصلة بعد $(( $(date +%s) - START_TS )) ثانية." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: حفظ الذاكرة النهائية على فرع bot-state قبل تسليم الشعلة
+        if: always() && steps.check.outputs.ready == 'true' && steps.guard.outputs.skip != 'true'
+        run: timeout 65s node scripts/sync-bot-state.mjs push .cache/telegram-state.json || true
+
+      - name: حفظ نسخة في actions cache
+        if: always() && steps.check.outputs.ready == 'true' && steps.guard.outputs.skip != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/telegram-state.json
+          key: tg-state-${{ github.run_id }}
+
+      - name: تسليم الشعلة للوصلة التالية تلقائياً (سلسلة لا تنقطع دون schedule)
+        if: always() && github.ref == 'refs/heads/main' && steps.check.outputs.ready == 'true' && steps.guard.outputs.skip != 'true' && inputs.one_shot != true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          echo "إطلاق الوصلة التالية من محرك النبضات عبر workflow_dispatch على main..."
+          OK=0
+          for attempt in 1 2 3 4 5; do
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/telegram-heartbeat.yml/dispatches" -f ref="main" >/dev/null 2>&1
+            if [ $? -eq 0 ]; then
+              OK=1
+              break
+            fi
+            echo "المحاولة $attempt لم تنجح بعد — إعادة المحاولة..."
+            sleep $(( attempt * 8 ))
+          done
+          if [ "$OK" -ne 1 ]; then
+            echo "::error::تعذّر إطلاق الوصلة التالية بعد 5 محاولات."
+            exit 1
+          fi
+          echo "✅ أُطلقت الوصلة التالية بنجاح — المحرك يستمر تلقائياً بفاصل 10 دقائق دون الحاجة لجدولة GitHub المعطلة."

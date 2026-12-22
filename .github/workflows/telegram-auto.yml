@@ -49,6 +49,8 @@ jobs:
     if: github.event_name != 'schedule' || github.event.schedule == '*/10 * * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 9
+    permissions:
+      contents: write # لتحديث ملف ذاكرة البوت الواحد على فرع bot-state المعزول حتى لا تتكرر أخبار الجولات المستمرة
 
     steps:
       - name: جلب كود المشروع والمقالات
@@ -76,6 +78,10 @@ jobs:
           key: tg-state-${{ github.run_id }}
           restore-keys: |
             tg-state-
+
+      - name: دمج ذاكرة المحرك المستمر (bot-state) حتى لا يتكرر خبر نُشر تلقائياً
+        if: steps.check.outputs.ready == 'true'
+        run: timeout 40s node scripts/sync-bot-state.mjs pull .cache/telegram-state.json || true
 
       - name: تشغيل عقل النشر التلقائي
         id: run
@@ -114,6 +120,10 @@ jobs:
         timeout-minutes: 2
         continue-on-error: true
         run: node scripts/verify-live-channel.mjs
+
+      - name: تحديث ذاكرة فرع bot-state ليستفيد منها المحرك المستمر (حتى لو نجح جزء من الدفعة)
+        if: always() && steps.check.outputs.ready == 'true'
+        run: timeout 65s node scripts/sync-bot-state.mjs push .cache/telegram-state.json || true
 
       - name: حفظ الذاكرة المحدّثة لتستخدمها الجدولة القادمة (حتى لو نجح جزء من الدفعة قبل خطأ طارئ)
         if: always() && steps.check.outputs.ready == 'true'
