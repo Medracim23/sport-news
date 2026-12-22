@@ -32,9 +32,9 @@ on:
         default: ""
         type: string
       dry_run:
-        description: "معاينة فقط (تختبر الاختيار وتطبع النص في السجل دون نشر شيء في القناة)"
+        description: "وضع المعاينة الآمن (علامة صح = لا يرسل للقناة. لكي يرسل فعلاً في قناتك أزل علامة الصح ⬜)"
         required: false
-        default: false
+        default: true
         type: boolean
 
 permissions:
