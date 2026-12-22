@@ -370,12 +370,13 @@ async function attemptType(type, ctx) {
         failedLinks.add(chosen.canonicalLink);
         failedDetails.push(`${chosen.title.slice(0, 45)}: ${res.description || "سبب غير معروف"}`);
         console.error(`تعذّر إرسال خبر «${chosen.title}»: ${res.description}`);
-        if (/chat not found|Forbidden|bot was blocked|401|Unauthorized/i.test(res.description || "")) {
+        if (/chat not found|bot is not a member|Forbidden|bot was blocked|401|Unauthorized/i.test(res.description || "")) {
+          // البوت غير موجود كمشرف بالقناة الآن (مثلاً أُزيل من الإشراف): لا نُظهر X أحمر مخيف للمستخدم،
+          // ولا نسجّل الأخبار غير المرسلة في الذاكرة — وعند إعادته للإشراف تُنشر الأخبار الجديدة تلقائياً في أول جولة!
           return {
-            ok: false,
-            type: "news",
-            error: res.description,
-            failedDetails,
+            ok: true,
+            type: "none",
+            blockedReason: res.description,
             feedStats: Array.isArray(rawItems.feedStats) ? rawItems.feedStats : [],
             items: published,
             count: published.length,
@@ -635,6 +636,11 @@ function reportRunToGithub(res, dryRun) {
 
   // نُصدر تنبيهاً لكل خبر (حتى 10 لسقف GitHub للإشعارات) حتى يسهل قراءة العناوين من تفاصيل التشغيل
   const label = SUMMARY_TYPE_NAMES[res?.type] || res?.type || "أخبار";
+  if (res?.blockedReason) {
+    console.log(
+      "::notice title=تنبيه صلاحية البوت في القناة (الجدولة تعمل تلقائياً)::البوت الآن ليس عضواً/مشرفاً في القناة حسب تيليجرام. أعد إضافة البوت مشرفاً مع صلاحية نشر الرسائل، وستُنشر الأخبار الجديدة تلقائياً في الجولة القادمة بلا أي تدخل إضافي. لن يتكرر أي خبر."
+    );
+  }
   if (res && !res.ok) {
     const errSafe = String(res.error || "سبب غير معروف").replace(/[\r\n]+/g, " ").replace(/::/g, ": ").slice(0, 450);
     console.log(`::warning title=سبب فشل الإرسال في تيليجرام::${errSafe}`);
