@@ -6,6 +6,11 @@ name: فحص اتصال البوت بالقناة (يدوي فقط)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - arena/320aaf54-sport-news
+    paths:
+      - ".github/workflows/bot-channel-doctor.yml"
 
 permissions:
   contents: read
