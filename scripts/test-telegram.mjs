@@ -525,10 +525,26 @@ await test("محاكاة كاملة: دفعة أخبار عالمية متواص
     assert.equal(rA.ok, true);
     assert.ok(rA.title.includes("4-3-3") || rA.title.includes("الخطط"));
 
-    // 6) وضع dry-run لا يغيّر الملف ولا يرسل شيئاً (حتى في وضع الأخبار المتعدد!)
+    // 6) وضع dry-run لا يغيّر الملف ولا يرسل شيئاً ويعرض أخباراً مختلفة لا نفس العنوان مراراً!
+    const freshFeedForDry = [
+      ...rawAll.map((it, idx) => ({ ...it, link: `https://example-world.test/dry-${idx}`, canonicalLink: `https://example-world.test/dry-${idx}`, sentMark: undefined })),
+    ];
+    // نعطي عناوين كروية عالمية مختلفة لتجربة التنوع في المعاينة
+    const dryTitles = [
+      "مانشستر سيتي يفوز على أرسنال بهدف نظيف في الدوري الإنجليزي",
+      "ليفربول يهزم تشيلسي بثلاثية رائعة في آنفيلد",
+      "مبابي يقود باريس سان جيرمان للفوز في دوري الأبطال",
+      "هالاند يسجل رباعية في مباراة الدوري الألماني",
+    ];
+    freshFeedForDry.slice(0, 4).forEach((it, i) => {
+      it.title = dryTitles[i];
+      it.summary = dryTitles[i];
+    });
     const before = fs.readFileSync(stateFile, "utf8");
     const callsBeforeDry = calls.length;
-    await runAutopost({ mode: "auto", nowMs: NOW + 3600000, stateFile, dryRun: true });
+    const dryRes = await runAutopost({ mode: "auto", maxNews: 4, nowMs: NOW + 3600000, stateFile, dryRun: true, rssItems: freshFeedForDry });
+    assert.equal(dryRes.type, "news");
+    assert.equal(new Set(dryRes.items.map((x) => x.title)).size, dryRes.items.length, "كل أخبار المعاينة مختلفة ولا تتكرر نفس العنوان");
     assert.equal(fs.readFileSync(stateFile, "utf8"), before, "dry-run لا يكتب الذاكرة");
     assert.equal(calls.length, callsBeforeDry, "dry-run لا يتصل بالشبكة إطلاقاً");
 

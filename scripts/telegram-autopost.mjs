@@ -133,6 +133,8 @@ export function saveState(filePath, state) {
 export async function fetchAllRssItems(sources = RSS_SOURCES, options = {}) {
   const fixtureDir = options.fixtureDir ?? process.env.RSS_FIXTURE_DIR ?? "";
   const results = [];
+  const statsMap = new Map(sources.map((s) => [s.source, 0]));
+  const failedSources = new Set();
 
   await Promise.all(
     sources.map(async (src, index) => {
@@ -167,13 +169,16 @@ export async function fetchAllRssItems(sources = RSS_SOURCES, options = {}) {
         for (const item of parsed) {
           results.push({ ...item, sourceName: src.source, feedUrl: src.url, sourceKind: src.kind || "football" });
         }
+        statsMap.set(src.source, parsed.length);
         console.log(`تمت قراءة ${parsed.length} خبراً من «${src.source}».`);
       } catch (err) {
+        failedSources.add(src.source);
         console.log(`تنبيه (لا يوقف العمل): تعذّر جلب تغذية «${src.source}» — ${err.message}.`);
       }
     })
   );
 
+  results.feedStats = [...sources.map((s) => `${s.source}:${statsMap.get(s.source) ?? 0}${failedSources.has(s.source) ? "!" : ""}`)];
   return results;
 }
 
@@ -312,10 +317,17 @@ async function attemptType(type, ctx) {
     const maxCount = Math.max(1, Math.min(15, Number(ctx.maxNews) || DEFAULT_MANUAL_NEWS_PER_RUN));
     const gapMs = dryRun ? 0 : (ctx.newsGapMs ?? NEWS_POST_GAP_MS);
     const failedLinks = new Set();
+    const batchLinks = new Set(); // يمنع تكرار العنصر نفسه داخل الجولة حتى في وضع المعاينة (dryRun)
+    const batchTitles = [];
     const published = [];
 
     for (let i = 0; i < maxCount; i++) {
-      const candidates = getEligibleNews(rawItems, state, nowMs).filter((c) => !failedLinks.has(c.canonicalLink));
+      const candidates = getEligibleNews(rawItems, state, nowMs).filter(
+        (c) =>
+          !failedLinks.has(c.canonicalLink) &&
+          !batchLinks.has(c.canonicalLink) &&
+          !batchTitles.some((t) => titlesSimilar(t, c.title))
+      );
       if (candidates.length === 0) break;
 
       if (i > 0 && published.length > 0 && gapMs > 0) {
@@ -348,6 +360,8 @@ async function attemptType(type, ctx) {
           ? `معاينة (لم يُرسل فعلياً): ${chosen.title}`
           : `تم النشر بنجاح (${res.method} #${res.messageId || ""}): ${chosen.title}`
       );
+      batchLinks.add(chosen.canonicalLink);
+      batchTitles.push(chosen.title);
       published.push({
         title: chosen.title,
         bucket: chosen.bucket,
@@ -376,6 +390,7 @@ async function attemptType(type, ctx) {
       ok: true,
       type: "news",
       count: published.length,
+      feedStats: Array.isArray(rawItems.feedStats) ? rawItems.feedStats : [],
       items: published,
       title: published[0].title,
       previewText: published[0].previewText,
@@ -535,6 +550,10 @@ function reportRunToGithub(res, dryRun) {
 
   if (process.env.GITHUB_STEP_SUMMARY && res) {
     const lines = [];
+    if (Array.isArray(res.feedStats) && res.feedStats.length) {
+      lines.push(`**حالة المصادر (عدد عناصر التغذية المقروءة):** ${res.feedStats.join(" • ")}`);
+      lines.push("");
+    }
     if (!res.ok) {
       lines.push(`## ⚠️ تعذّر نشر المنشور`);
       lines.push("");
@@ -564,6 +583,9 @@ function reportRunToGithub(res, dryRun) {
 
   // نُصدر تنبيهاً لكل خبر (حتى 10 لسقف GitHub للإشعارات) حتى يسهل قراءة العناوين من تفاصيل التشغيل
   const label = SUMMARY_TYPE_NAMES[res?.type] || res?.type || "أخبار";
+  if (Array.isArray(res?.feedStats) && res.feedStats.length) {
+    console.log(`::notice title=قراءة المصادر الآن::${res.feedStats.join(" • ")}`);
+  }
   for (const it of items.slice(0, 10)) {
     if (!it.title) continue;
     const safeTitle = String(it.title).replace(/[\r\n]+/g, " ").replace(/::/g, ": ").slice(0, 180);
