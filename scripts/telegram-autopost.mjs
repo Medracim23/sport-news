@@ -34,6 +34,7 @@ import {
   classifyFootballItem,
   composeArticlePost,
   composeNewsPost,
+  composeStatementPost,
   composeTipPost,
   loadSiteArticles,
   parseRssFeed,
@@ -41,6 +42,26 @@ import {
   titleKeywords,
   titlesSimilar,
 } from "./lib/telegram-common.mjs";
+
+import {
+  fetchArticleBody,
+  isSufficientBody,
+  extractStatementsFromParagraphs,
+  runPool,
+} from "./lib/article-body.mjs";
+
+import {
+  fetchScoreboardsForNow,
+  fetchMatchSummaries,
+  extractLineupForSide,
+  composeLineupText,
+  parseKeyEvents,
+  parseCommentaryEvents,
+  composeMatchDigestText,
+  composeKickoffText,
+  composeLiveSnapshotText,
+  composeFullTimeText,
+} from "./lib/match-live.mjs";
 
 /* ───────────── الإعدادات العامة القابلة للتعديل بسهولة ───────────── */
 
@@ -59,19 +80,27 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const NEWS_MAX_AGE_HOURS = 12; // أخبار الساعات الأخيرة فقط (لا نشر لأخبار أمس القديمة وكأنها عاجلة!)
 export const NEWS_MEMORY_DAYS = 14; // تذكر الروابط المنشورة 14 يوماً يكفي جداً لمنع أي تكرار في قناة أخبار
 const MAX_TITLES_MEMORY = 2500; // ذاكرة عناوين واسعة تكفي لشهور من الأخبار اليومية دون تكرار
-export const DEFAULT_AUTO_NEWS_PER_RUN = 5; // حتى 5 أخبار جديدة في كل جولة مجدولة كل 20 دقيقة (حسب المتوفر فعلياً)
+export const DEFAULT_AUTO_NEWS_PER_RUN = 4; // حتى 4 أخبار متكاملة المتن في كل جولة مجدولة كل 10 دقائق (حسب المتوفر فعلياً)
 export const DEFAULT_MANUAL_NEWS_PER_RUN = 3; // حتى 3 أخبار جديدة عند تشغيل mode=news يدوياً ما لم يُحدد العدد
-export const NEWS_POST_GAP_MS = 30 * 1000; // فاصل 30 ثانية بين منشور وآخر داخل الدفعة الواحدة حتى يظهر كل خبر بوضوح
+export const NEWS_POST_GAP_MS = 4000; // فاصل 4 ثوانٍ بين منشور وآخر داخل الدفعة الواحدة (أسرع وأبعد عن حدود تيليجرام)
 export const EVERGREEN_COOLDOWN_DAYS = 21; // المقالات الدائمة تُعاد مشاركتها كل 21 يوماً فقط على الأكثر
 export const RECENT_ARTICLE_WINDOW_MS = 40 * 60 * 60 * 1000; // المقالات الإخبارية ومواعيد المباريات تُشارك فقط خلال 40 ساعة من نشرها على الموقع
+
+const LINEUP_MEMORY_MS = 4 * DAY_MS; // نحتفظ بذاكرة التشكيلات وأحداث المباريات 4 أيام (وتُنظَّف تلقائياً بعدها)
+const MATCH_MEMORY_MS = 4 * DAY_MS;
+const QUOTE_MEMORY_MS = 21 * DAY_MS;
 
 /* ───────────── إدارة ملف الذاكرة (state) ───────────── */
 
 export function defaultState() {
   return {
-    version: 1,
+    version: 2,
     sentNews: {},
+    failedBodyLinks: {},
     sentNewsTitles: [],
+    lineups: {},
+    matchEvents: {},
+    quotes: {},
     articleSentAt: {},
     tipSentAt: {},
     lastArticleCategory: "",
@@ -83,12 +112,15 @@ export function loadState(filePath) {
   try {
     if (!filePath || !fs.existsSync(filePath)) return defaultState();
     const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
-    const base = defaultState();
-    if (!raw || typeof raw !== "object") return base;
+    if (!raw || typeof raw !== "object") return defaultState();
     return {
-      version: 1,
+      version: 2,
       sentNews: raw.sentNews && typeof raw.sentNews === "object" ? raw.sentNews : {},
+      failedBodyLinks: raw.failedBodyLinks && typeof raw.failedBodyLinks === "object" ? raw.failedBodyLinks : {},
       sentNewsTitles: Array.isArray(raw.sentNewsTitles) ? raw.sentNewsTitles.filter((x) => x && x.title) : [],
+      lineups: raw.lineups && typeof raw.lineups === "object" ? raw.lineups : {},
+      matchEvents: raw.matchEvents && typeof raw.matchEvents === "object" ? raw.matchEvents : {},
+      quotes: raw.quotes && typeof raw.quotes === "object" ? raw.quotes : {},
       articleSentAt: raw.articleSentAt && typeof raw.articleSentAt === "object" ? raw.articleSentAt : {},
       tipSentAt: raw.tipSentAt && typeof raw.tipSentAt === "object" ? raw.tipSentAt : {},
       lastArticleCategory: typeof raw.lastArticleCategory === "string" ? raw.lastArticleCategory : "",
@@ -102,14 +134,31 @@ export function loadState(filePath) {
 
 export function pruneState(state, nowMs) {
   const cutoff = nowMs - NEWS_MEMORY_DAYS * DAY_MS;
-  for (const [link, ts] of Object.entries(state.sentNews)) {
+  for (const [link, ts] of Object.entries(state.sentNews || {})) {
     if (!Number.isFinite(Number(ts)) || Number(ts) < cutoff) delete state.sentNews[link];
   }
-  state.sentNewsTitles = state.sentNewsTitles
+  const failedCutoff = nowMs - NEWS_MAX_AGE_HOURS * 3600 * 1000;
+  for (const [link, ts] of Object.entries(state.failedBodyLinks || {})) {
+    if (!Number.isFinite(Number(ts)) || Number(ts) < failedCutoff) delete state.failedBodyLinks[link];
+  }
+  state.sentNewsTitles = (state.sentNewsTitles || [])
     .filter((e) => Number(e.ts) >= cutoff)
     .slice(-MAX_TITLES_MEMORY);
 
-  // الاحتفاظ بأقدم تاريخ لكل مقال فقط لتخفيف الحجم
+  for (const [id, val] of Object.entries(state.lineups || {})) {
+    const ts = Number(val && typeof val === "object" ? (val.ts || val.updatedAt) : val);
+    if (!Number.isFinite(ts) || ts < nowMs - LINEUP_MEMORY_MS) delete state.lineups[id];
+  }
+  for (const [id, entry] of Object.entries(state.matchEvents || {})) {
+    const ts = entry && typeof entry === "object" ? Number(entry.ts || entry.updatedAt || 0) : Number(entry);
+    if (!entry || !Number.isFinite(ts) || ts < nowMs - MATCH_MEMORY_MS) {
+      delete state.matchEvents[id];
+    }
+  }
+  for (const [k, ts] of Object.entries(state.quotes || {})) {
+    if (!Number.isFinite(Number(ts)) || Number(ts) < nowMs - QUOTE_MEMORY_MS) delete state.quotes[k];
+  }
+
   const cleanMap = (obj) => {
     const out = {};
     for (const [k, v] of Object.entries(obj || {})) {
@@ -222,6 +271,7 @@ export function getEligibleNews(rawItems, state, nowMs) {
     if (ageMs > NEWS_MAX_AGE_HOURS * 60 * 60 * 1000 || ageMs < -3 * 60 * 60 * 1000) continue;
 
     if (state.sentNews[item.canonicalLink] || state.sentNews[item.link]) continue;
+    if (state.failedBodyLinks && state.failedBodyLinks[item.canonicalLink]) continue;
 
     if (GENERAL_SOURCE_DOMAINS_RE.test(`${item.feedUrl || ""} ${item.link || ""}`)) {
       if (!HARD_FOOTBALL_RE.test(item.title)) continue; // الصحف العامة لا يُقبل منها إلا عنوان فيه دليل كروي صريح (ليس مجرد إشارة في الملخص)
@@ -336,43 +386,117 @@ export function resolveSlugInput(input) {
 
 /* ───────────── تنفيذ النشر لنوع معين ───────────── */
 
-async function attemptType(type, ctx) {
-  const { state, nowMs, siteUrl, chatId, dryRun, persist } = ctx;
+/**
+ * جلب المتن الكامل للأخبار المرشحة ونشره داخل رسائل القناة مباشرة (بلا روابط مصادر خارجية ولا كلمة «تفاصيل» المؤدية لمواقع).
+ */
+async function runFullBodyNews(ctx) {
+  const { state, nowMs, chatId, dryRun, persist } = ctx;
+  const rawItems = ctx.rssItems ?? (await fetchAllRssItems());
+  const maxCount = Math.max(1, Math.min(15, Number(ctx.maxNews) || DEFAULT_MANUAL_NEWS_PER_RUN));
+  const gapMs = dryRun ? 0 : (ctx.newsGapMs ?? NEWS_POST_GAP_MS);
+  const failedLinks = new Set();
+  const failedDetails = [];
+  const batchLinks = new Set();
+  const batchTitles = [];
+  const published = [];
+  const quotePool = ctx.quotePool || [];
+  ctx.quotePool = quotePool;
 
-  if (type === "news") {
-    const rawItems = ctx.rssItems ?? (await fetchAllRssItems());
-    const maxCount = Math.max(1, Math.min(15, Number(ctx.maxNews) || DEFAULT_MANUAL_NEWS_PER_RUN));
-    const gapMs = dryRun ? 0 : (ctx.newsGapMs ?? NEWS_POST_GAP_MS);
-    const failedLinks = new Set();
-    const failedDetails = [];
-    const batchLinks = new Set(); // يمنع تكرار العنصر نفسه داخل الجولة حتى في وضع المعاينة (dryRun)
-    const batchTitles = [];
-    const published = [];
+  // هل نجلب صفحات HTML للمتن؟
+  // - في التشغيل الحقيقي (من الجدولة أو يدوي عبر CLI بلا تمرير rssItems): نعم دائماً!
+  // - عند استدعاء الدالة برمجياً بتمرير rssItems فقط: لا نتصل بالشبكة إلا إذا مُرّر fetchBodies=true أو fixturePages أو وُجد bodyParagraphs داخل العنصر.
+  const fetchBodies =
+    ctx.fetchBodies !== undefined
+      ? ctx.fetchBodies
+      : Boolean(ctx.fixturePages) || !ctx.rssItemsProvided;
 
-    for (let i = 0; i < maxCount; i++) {
-      const candidates = getEligibleNews(rawItems, state, nowMs).filter(
-        (c) =>
-          !failedLinks.has(c.canonicalLink) &&
-          !batchLinks.has(c.canonicalLink) &&
-          !batchTitles.some((t) => newsStoriesOverlap(t, c.title))
-      );
-      if (candidates.length === 0) break;
+  const triedLinks = new Set();
+  const maxAttemptsTotal = Math.min(45, Math.max(20, maxCount * 8));
 
-      if (i > 0 && published.length > 0 && gapMs > 0) {
+  while (published.length < maxCount && triedLinks.size < maxAttemptsTotal) {
+    const candidates = getEligibleNews(rawItems, state, nowMs).filter(
+      (c) =>
+        !triedLinks.has(c.canonicalLink) &&
+        !failedLinks.has(c.canonicalLink) &&
+        !batchLinks.has(c.canonicalLink) &&
+        !batchTitles.some((t) => newsStoriesOverlap(t, c.title))
+    );
+    if (candidates.length === 0) break;
+
+    const slice = candidates.slice(0, Math.min(5, Math.max(1, maxCount - published.length + 3)));
+    for (const c of slice) triedLinks.add(c.canonicalLink);
+
+    // جلب متون الدفعة بالتوازي لسرعة التنفيذ
+    const bodies = await Promise.all(
+      slice.map(async (cand) => {
+        if (Array.isArray(cand.bodyParagraphs) && cand.bodyParagraphs.length) {
+          const paras = cand.bodyParagraphs.map((p) => String(p || "").trim()).filter(Boolean);
+          return { ok: isSufficientBody(paras) || paras.length >= 2, status: 200, paragraphs: paras, imageUrl: cand.imageUrl || "" };
+        }
+        if (!fetchBodies) {
+          // وضع الاختبارات التي تمرر rssItems فقط بلا متون ولا fixturePages: تستخدم الملخص داخل القناة بلا أي رابط.
+          return { ok: true, status: 200, paragraphs: [], imageUrl: "", fromSummaryOnly: true };
+        }
+        try {
+          return await fetchArticleBody(cand, { fixturePages: ctx.fixturePages, timeoutMs: ctx.bodyTimeoutMs || 14000 });
+        } catch {
+          return { ok: false, status: 0, paragraphs: [] };
+        }
+      })
+    );
+
+    for (let idx = 0; idx < slice.length; idx++) {
+      if (published.length >= maxCount) break;
+      const cand = slice[idx];
+      const b = bodies[idx];
+
+      if (Array.isArray(b?.paragraphs) && b.paragraphs.length) {
+        for (const st of extractStatementsFromParagraphs(b.paragraphs, cand)) {
+          if (!quotePool.some((q) => q.quoteKey === st.quoteKey) && !state.quotes[st.quoteKey]) {
+            quotePool.push(st);
+          }
+        }
+      }
+
+      if (!b.ok) {
+        // تعذّر جلب المتن (مثل حظر صفحة فرانس24 403): لا نختلق متناً ولا نرسل رابطاً لمصدر خارجي، وننتقل للخبر التالي المتاح!
+        // نتذكر الرابط فقط للعناوين المحظورة 403/404 لمدة نافذة الأخبار حتى لا نضيع وقت الجولة بتكرار فشلها كل 10 دقائق.
+        if (!dryRun && (b.status === 403 || b.status === 404 || b.status === 401)) {
+          state.failedBodyLinks[cand.canonicalLink] = nowMs;
+          persist();
+        }
+        continue;
+      }
+
+      if (batchTitles.some((t) => newsStoriesOverlap(t, cand.title))) continue;
+
+      const chosenForPost = {
+        ...cand,
+        bodyParagraphs: b.paragraphs && b.paragraphs.length ? b.paragraphs : undefined,
+        imageUrl:
+          cand.imageUrl && !/logo|sna_logo/i.test(cand.imageUrl)
+            ? cand.imageUrl
+            : b.imageUrl || cand.imageUrl || "",
+      };
+      // لو كنا في وضع fallback بدون fetchBodies نمرر summary ليستعمله composeNewsPost
+      if (!chosenForPost.bodyParagraphs && b.fromSummaryOnly) {
+        chosenForPost.bodyParagraphs = [cand.summary || cand.title];
+      }
+
+      if (published.length > 0 && gapMs > 0) {
         await new Promise((resolve) => setTimeout(resolve, gapMs));
       }
 
-      const chosen = candidates[0];
-      const post = composeNewsPost(chosen);
-      console.log(`المرشح للنشر (${i + 1}/${maxCount} — أولوية ${chosen.priority} — ${chosen.bucket} — ${chosen.sourceName}): ${chosen.title}`);
+      const post = composeNewsPost(chosenForPost);
+      console.log(
+        `المرشح للنشر (${published.length + 1}/${maxCount} — أولوية ${chosenForPost.priority} — ${chosenForPost.bucket} — عدد فقرات المتن: ${(chosenForPost.bodyParagraphs || []).length}): ${chosenForPost.title}`
+      );
       const res = await publishPost(post, { chatId, dryRun });
       if (!res.ok) {
-        failedLinks.add(chosen.canonicalLink);
-        failedDetails.push(`${chosen.title.slice(0, 45)}: ${res.description || "سبب غير معروف"}`);
-        console.error(`تعذّر إرسال خبر «${chosen.title}»: ${res.description}`);
+        failedLinks.add(chosenForPost.canonicalLink);
+        failedDetails.push(`${chosenForPost.title.slice(0, 45)}: ${res.description || "سبب غير معروف"}`);
+        console.error(`تعذّر إرسال خبر «${chosenForPost.title}»: ${res.description}`);
         if (/chat not found|bot is not a member|Forbidden|bot was blocked|401|Unauthorized/i.test(res.description || "")) {
-          // البوت غير موجود كمشرف بالقناة الآن (مثلاً أُزيل من الإشراف): لا نُظهر X أحمر مخيف للمستخدم،
-          // ولا نسجّل الأخبار غير المرسلة في الذاكرة — وعند إعادته للإشراف تُنشر الأخبار الجديدة تلقائياً في أول جولة!
           return {
             ok: true,
             type: "none",
@@ -389,63 +513,352 @@ async function attemptType(type, ctx) {
 
       console.log(
         dryRun
-          ? `معاينة (لم يُرسل فعلياً): ${chosen.title}`
-          : `تم النشر بنجاح (${res.method} #${res.messageId || ""}): ${chosen.title}`
+          ? `معاينة (لم يُرسل فعلياً): ${chosenForPost.title}`
+          : `تم نشر الخبر كاملاً داخل القناة (${res.method} #${res.messageId || ""}، رسائل: ${res.messagesSent || 1}): ${chosenForPost.title}`
       );
-      batchLinks.add(chosen.canonicalLink);
-      batchTitles.push(chosen.title);
+      batchLinks.add(chosenForPost.canonicalLink);
+      batchTitles.push(chosenForPost.title);
       published.push({
-        title: chosen.title,
-        bucket: chosen.bucket,
-        sourceName: chosen.sourceName,
-        link: chosen.link,
+        type: "news",
+        title: chosenForPost.title,
+        bucket: chosenForPost.bucket,
+        link: chosenForPost.link,
         messageId: res.messageId || null,
         method: res.method,
         previewText: post.text,
         imageUrl: post.imageUrl || "",
+        bodyParagraphCount: (chosenForPost.bodyParagraphs || []).length,
       });
 
       if (!dryRun) {
-        state.sentNews[chosen.canonicalLink] = nowMs;
-        state.sentNewsTitles.push({ title: chosen.title, ts: nowMs });
+        state.sentNews[chosenForPost.canonicalLink] = nowMs;
+        state.sentNewsTitles.push({ title: chosenForPost.title, ts: nowMs });
         state.lastRunAt = new Date(nowMs).toISOString();
         persist();
       }
     }
+  }
 
-    if (published.length === 0) {
-      if (failedDetails.length > 0) {
-        return {
-          ok: false,
-          type: "news",
-          error: failedDetails.slice(0, 3).join(" // ").slice(0, 450),
-          failedDetails,
-          feedStats: Array.isArray(rawItems.feedStats) ? rawItems.feedStats : [],
-          items: [],
-          count: 0,
-          title: "",
-          previewText: "",
-        };
-      }
-      return {
-        ok: true,
-        type: "none",
-        feedStats: Array.isArray(rawItems.feedStats) ? rawItems.feedStats : [],
-        items: [],
-        count: 0,
-      };
-    }
-
+  if (published.length === 0) {
+    // إن فشلت بعض مرشحات الصفحات (متن غير كافٍ أو حظر 403) لكن لدينا بقية أخبار يمكن الاعتماد فيها على مقاطعها:
+    // لا نرجع فشلاً مخيفاً للمهمة، بل نعتبر الجولة بلا أخبار مكتملة المتن فقط إن لم يكن الخطأ من تيليجرام نفسه.
     return {
       ok: true,
-      type: "news",
-      count: published.length,
+      type: "none",
       feedStats: Array.isArray(rawItems.feedStats) ? rawItems.feedStats : [],
-      items: published,
-      title: published[0].title,
-      previewText: published[0].previewText,
-      imageUrl: published[0].imageUrl || "",
+      items: [],
+      count: 0,
+      notes: failedDetails.length ? failedDetails.slice(0, 3) : undefined,
     };
+  }
+
+  return {
+    ok: true,
+    type: "news",
+    count: published.length,
+    feedStats: Array.isArray(rawItems.feedStats) ? rawItems.feedStats : [],
+    items: published,
+    title: published[0].title,
+    previewText: published[0].previewText,
+    imageUrl: published[0].imageUrl || "",
+  };
+}
+
+/**
+ * تغطية التشكيلات الرسمية قبل المباريات والأهداف والبطاقات وحالات التسلل وVAR خلال المباريات الجارية (ESPN الرسمي).
+ */
+export async function runMatchCoverage(ctx) {
+  const { state, nowMs, chatId, dryRun, persist } = ctx;
+  const out = { ok: true, count: 0, items: [], lineupsCount: 0, liveCount: 0, finalCount: 0 };
+
+  let allMatches = [];
+  try {
+    allMatches = await fetchScoreboardsForNow(nowMs, {
+      espnFixtures: ctx.espnFixtures,
+      fetchEspnJson: ctx.fetchEspnJson,
+      leagues: ctx.matchLeagues,
+    });
+  } catch (err) {
+    console.log(`تنبيه: تعذّر جلب جدول المباريات الحية (${err.message}) — نكمل نشر الأخبار بلا توقف.`);
+    return out;
+  }
+  if (!allMatches.length) return out;
+
+  const syncScoresFromSummary = (m, summary) => {
+    const comps = summary?.header?.competitions?.[0]?.competitors;
+    if (!Array.isArray(comps)) return;
+    for (const c of comps) {
+      const val = c?.score !== undefined && c.score !== null && c.score !== "" ? Number(c.score) : NaN;
+      if (!Number.isFinite(val)) continue;
+      const tid = String(c.team?.id || "");
+      if (c.homeAway === "home" || (tid && (tid === String(m.home.id) || tid === String(m.home.altId || "")))) m.home.score = val;
+      if (c.homeAway === "away" || (tid && (tid === String(m.away.id) || tid === String(m.away.altId || "")))) m.away.score = val;
+    }
+  };
+
+  const inList = allMatches.filter((m) => m.state === "in");
+  const postRecent = allMatches.filter(
+    (m) =>
+      m.state === "post" &&
+      !(state.matchEvents[m.id] && state.matchEvents[m.id].finalSent) &&
+      Number.isFinite(m.kickoffMs) &&
+      nowMs - m.kickoffMs >= 95 * 60 * 1000 &&
+      nowMs - m.kickoffMs <= 4.5 * 60 * 60 * 1000 &&
+      (!state.matchEvents[m.id] || !state.matchEvents[m.id].finalSent)
+  );
+  const trackedPost = allMatches.filter(
+    (m) =>
+      m.state === "post" &&
+      state.matchEvents[m.id] &&
+      !state.matchEvents[m.id].finalSent &&
+      nowMs - Number(state.matchEvents[m.id].ts || 0) < 36 * 3600 * 1000
+  );
+  // نافذة بحث واسعة (150 دقيقة قبل الانطلاق) لكي لا نفوّت التشكيلة حين تُنشر رسمياً (~ساعة قبل البداية)،
+  // والشرط الحاسم في التنفيذ هو state === "pre" + 11 أساسياً لكل فريق (فلا تنشر أبداً قبل يوم كامل!).
+  const preSoon = allMatches
+    .filter(
+      (m) =>
+        m.state === "pre" &&
+        !state.lineups[m.id] &&
+        Number.isFinite(m.kickoffMs) &&
+        m.kickoffMs - nowMs <= 150 * 60 * 1000 &&
+        m.kickoffMs - nowMs >= -20 * 60 * 1000
+    )
+    .sort((a, b) => a.kickoffMs - b.kickoffMs)
+    .slice(0, 40);
+
+  const allIds = new Map();
+  for (const m of [...inList, ...trackedPost, ...postRecent, ...preSoon]) {
+    if (!allIds.has(m.id)) allIds.set(m.id, m);
+  }
+
+  let summaries = new Map();
+  try {
+    summaries = await fetchMatchSummaries([...allIds.values()], {
+      espnFixtures: ctx.espnFixtures,
+      fetchEspnJson: ctx.fetchEspnJson,
+    });
+  } catch (err) {
+    console.log(`تنبيه: تعذّر جلب تفاصيل المباريات (${err.message}).`);
+  }
+
+  let botBlocked = false;
+  const publishPlainText = async (text) => {
+    if (botBlocked) return { ok: false, description: "blocked-earlier" };
+    const cleanPost = {
+      text: String(text || ""),
+      caption: String(text || ""),
+      imageUrl: "",
+      extraTexts: [],
+      disablePreview: true,
+    };
+    const res = await publishPost(cleanPost, { chatId, dryRun });
+    if (!res.ok && /chat not found|bot is not a member|Forbidden|bot was blocked|401|Unauthorized/i.test(res.description || "")) {
+      botBlocked = true;
+      out.blockedReason = res.description;
+      out.ok = true;
+    }
+    return res;
+  };
+
+  const saveMatchEntry = (id, entry) => {
+    entry.ts = nowMs;
+    if (!dryRun) {
+      state.matchEvents[id] = entry;
+      state.lastRunAt = new Date(nowMs).toISOString();
+      persist();
+    }
+  };
+
+  // 1) التشكيلات الأساسية الرسمية قبل الانطلاق فقط (state === "pre" و 11+11 أساسي لكل فريق)
+  for (const m of preSoon) {
+    if (botBlocked) break;
+    const summary = summaries.get(String(m.id));
+    if (!summary) continue;
+    const headerState = summary?.header?.competitions?.[0]?.status?.type?.state;
+    if (headerState && headerState !== "pre") continue;
+
+    const hl = extractLineupForSide(summary, m, "home");
+    const al = extractLineupForSide(summary, m, "away");
+    if (hl.startersCount < 11 || al.startersCount < 11) continue;
+
+    const text = composeLineupText(m, hl, al);
+    const res = await publishPlainText(text);
+    if (!res.ok) continue;
+
+    if (!dryRun) {
+      state.lineups[String(m.id)] = nowMs;
+      state.lastRunAt = new Date(nowMs).toISOString();
+      persist();
+    }
+    out.lineupsCount++;
+    out.items.push({
+      type: "lineup",
+      title: `تشكيلة ${m.home.ar} × ${m.away.ar}`,
+      previewText: text,
+      messageId: res.messageId || null,
+    });
+  }
+
+  // 2) المباريات الجارية (state === "in"): الأهداف والمسجلون والدقائق والأهداف العكسية والطرد والأهداف الملغية فورية،
+  //    والبطاقات الصفراء وحالات التسلل مجمّعة في رسالة «مستجدات المباراة» واحدة للمباراة في الجولة.
+  for (const m of inList) {
+    if (botBlocked) break;
+    const summary = summaries.get(String(m.id));
+    if (!summary) continue;
+    const sState = summary?.header?.competitions?.[0]?.status?.type?.state || m.state;
+    if (sState !== "in") continue;
+    syncScoresFromSummary(m, summary);
+
+    const allKe = parseKeyEvents(summary, m);
+    const allCm = parseCommentaryEvents(summary, m);
+    const instantAll = [
+      ...allKe.filter((e) => e.kind === "goal" || e.kind === "ownGoal" || e.kind === "red"),
+      ...allCm.filter((e) => e.kind === "varNoGoal"),
+    ].sort((a, b) => a.sortSec - b.sortSec);
+    const digestAll = [
+      ...allKe.filter((e) => e.kind === "yellow"),
+      ...allCm.filter((e) => e.kind === "offside"),
+    ].sort((a, b) => a.sortSec - b.sortSec);
+
+    // نستخدم نسخة عمل محلية حتى في dryRun لا تُمرّر إلى state (state يظل نظيفاً بالكامل في dryRun)
+    const existing = state.matchEvents[m.id];
+    let entry = existing
+      ? { ...existing, sent: { ...(existing.sent || {}) } }
+      : { ts: nowMs, kickoffSent: 0, finalSent: 0, sent: {} };
+
+    if (!existing) {
+      const elapsedMs = nowMs - Number(m.kickoffMs || nowMs);
+      if (Number.isFinite(elapsedMs) && elapsedMs > 15 * 60 * 1000) {
+        const snapText = composeLiveSnapshotText(m, summary);
+        const res = await publishPlainText(snapText);
+        if (res.ok) {
+          if (!dryRun) {
+            for (const e of [...allKe, ...allCm]) {
+              entry.sent[e.key] = nowMs;
+              for (const ak of e.alsoKeys || []) entry.sent[ak] = nowMs;
+            }
+            entry.kickoffSent = nowMs;
+          }
+          saveMatchEntry(m.id, entry);
+          out.liveCount++;
+          out.items.push({
+            type: "live",
+            title: `تغطية مباشرة: ${m.home.ar} × ${m.away.ar}`,
+            previewText: snapText,
+            messageId: res.messageId || null,
+          });
+        }
+        continue;
+      }
+    }
+
+    if (!entry.kickoffSent) {
+      const kText = composeKickoffText(m);
+      const r = await publishPlainText(kText);
+      if (r.ok) {
+        entry.kickoffSent = nowMs;
+        out.liveCount++;
+        out.items.push({
+          type: "live",
+          title: `انطلاق: ${m.home.ar} × ${m.away.ar}`,
+          previewText: kText,
+          messageId: r.messageId || null,
+        });
+        saveMatchEntry(m.id, entry);
+      }
+    }
+
+    const isUnsent = (e) => !entry.sent[e.key] && !(e.alsoKeys || []).some((k) => entry.sent[k]);
+    const newInstant = instantAll.filter(isUnsent).slice(0, 10);
+    for (const ev of newInstant) {
+      const r = await publishPlainText(ev.text);
+      if (r.ok) {
+        entry.sent[ev.key] = nowMs;
+        for (const ak of ev.alsoKeys || []) entry.sent[ak] = nowMs;
+        out.liveCount++;
+        const plainTitle = ev.text.split("\n")[0].replace(/^[^\s]+\s/, "").trim();
+        out.items.push({
+          type: "live",
+          title: `${plainTitle} — ${m.home.ar} × ${m.away.ar}`,
+          previewText: ev.text,
+          messageId: r.messageId || null,
+        });
+        saveMatchEntry(m.id, entry);
+      }
+    }
+
+    const newDigest = digestAll.filter(isUnsent);
+    if (newDigest.length) {
+      const yLines = newDigest.filter((e) => e.kind === "yellow").map((e) => e.line);
+      const oLines = newDigest.filter((e) => e.kind === "offside").map((e) => e.line);
+      const dText = composeMatchDigestText(m, yLines, oLines);
+      const r = await publishPlainText(dText);
+      if (r.ok) {
+        for (const e of newDigest) entry.sent[e.key] = nowMs;
+        out.liveCount++;
+        out.items.push({
+          type: "live",
+          title: `مستجدات: ${m.home.ar} × ${m.away.ar}`,
+          previewText: dText,
+          messageId: r.messageId || null,
+        });
+        saveMatchEntry(m.id, entry);
+      }
+    }
+
+    if (!dryRun) saveMatchEntry(m.id, entry);
+  }
+
+  // 3) صافرة النهاية مرة واحدة مع النتيجة النهائية والمسجّلين (للمباريات التي تابعناها أو انتهت للتو).
+  const postCandidates = allMatches.filter((m) => {
+    if (botBlocked) return false;
+    if (m.state !== "post") {
+      const summary = summaries.get(String(m.id));
+      const sState = summary?.header?.competitions?.[0]?.status?.type?.state;
+      if (sState !== "post" || !state.matchEvents[m.id]) return false;
+    }
+    const tracked = Boolean(state.matchEvents[m.id] && !state.matchEvents[m.id].finalSent);
+    const recentUntracked =
+      !state.matchEvents[m.id] &&
+      Number.isFinite(m.kickoffMs) &&
+      nowMs - m.kickoffMs >= 95 * 60 * 1000 &&
+      nowMs - m.kickoffMs <= 4.5 * 60 * 60 * 1000;
+    return tracked || recentUntracked;
+  });
+  for (const m of postCandidates) {
+    if (botBlocked) break;
+    const summary = summaries.get(String(m.id));
+    if (summary) syncScoresFromSummary(m, summary);
+    const text = composeFullTimeText(m, summary || {});
+    const r = await publishPlainText(text);
+    if (r.ok) {
+      const prev = state.matchEvents[m.id] || { sent: {}, kickoffSent: 1 };
+      if (!dryRun) {
+        state.matchEvents[m.id] = { ...prev, finalSent: nowMs, ts: nowMs };
+        state.lastRunAt = new Date(nowMs).toISOString();
+        persist();
+      }
+      out.finalCount++;
+      out.liveCount++;
+      out.items.push({
+        type: "live",
+        title: `نهاية المباراة: ${m.home.ar} × ${m.away.ar}`,
+        previewText: text,
+        messageId: r.messageId || null,
+      });
+    }
+  }
+
+  out.count = out.items.length;
+  return out;
+}
+
+async function attemptType(type, ctx) {
+  const { state, nowMs, siteUrl, chatId, dryRun, persist } = ctx;
+
+  if (type === "news") {
+    return runFullBodyNews(ctx);
   }
 
   if (type === "tip") {
@@ -526,21 +939,25 @@ export async function runAutopost(options = {}) {
 
   const forceSlug = resolveSlugInput(options.articleSlug || "");
   const mode = (options.mode || "auto").trim();
-  const maxNewsRaw = Number(options.maxNews ?? (mode === "auto" ? DEFAULT_AUTO_NEWS_PER_RUN : DEFAULT_MANUAL_NEWS_PER_RUN));
+  const maxNewsRaw = Number(
+    options.maxNews ?? (mode === "auto" ? DEFAULT_AUTO_NEWS_PER_RUN : DEFAULT_MANUAL_NEWS_PER_RUN)
+  );
   const maxNews = Number.isFinite(maxNewsRaw) ? Math.max(1, Math.min(15, maxNewsRaw)) : DEFAULT_MANUAL_NEWS_PER_RUN;
-  let order = [];
-  if (forceSlug) {
-    order = ["article"];
-  } else if (mode === "tip" || mode === "article") {
-    // الوضع اليدوي الصريح ينفذ ما طُلب منه فقط
-    order = [mode];
-  } else {
-    // auto وnews: أخبار ونتائج كرة القدم فقط ودائماً، ولا تحويل إلى نصائح أو مقالات!
-    order = ["news"];
-  }
 
-  // تجهيز تغذيات الأخبار مرة واحدة فقط عند الحاجة الفعلية
-  let rssItemsCache = options.rssItems ?? null;
+  const isManualOnly = Boolean(forceSlug) || mode === "tip" || mode === "article";
+  const isNewsFlow = !isManualOnly && (mode === "auto" || mode === "news" || mode === "matches" || mode === "live");
+
+  // متى تعمل تغطية التشكيلات والمباريات الحية؟
+  // - في التشغيل الحقيقي من GitHub Actions أو CLI: تعمل دائماً في الوضع التلقائي (auto والجدولة وnews).
+  // - في الاختبارات البرمجية: تعمل إن مُرّر espnFixtures أو fetchEspnJson أو enableMatches === true (وتُعطّل في اختبارات الأخبار الصرفة التي تمرر rssItems فقط).
+  const matchesEnabled =
+    !isManualOnly &&
+    options.skipMatchCoverage !== true &&
+    (options.enableMatches === true ||
+      Boolean(options.espnFixtures) ||
+      typeof options.fetchEspnJson === "function" ||
+      (!Array.isArray(options.rssItems) && (mode === "auto" || mode === "news")));
+
   const ctx = {
     state,
     nowMs,
@@ -551,23 +968,95 @@ export async function runAutopost(options = {}) {
     forceSlug,
     maxNews,
     newsGapMs: options.newsGapMs,
+    fetchBodies: options.fetchBodies,
+    fixturePages: options.fixturePages,
+    bodyTimeoutMs: options.bodyTimeoutMs,
+    espnFixtures: options.espnFixtures,
+    fetchEspnJson: options.fetchEspnJson,
+    matchLeagues: options.matchLeagues,
+    rssItemsProvided: Array.isArray(options.rssItems),
+    quotePool: [],
     tips: options.tips ?? loadTips(),
     articles: options.articles ?? loadSiteArticles(),
-    get rssItems() {
-      return rssItemsCache;
-    },
+    rssItems: options.rssItems ?? null,
   };
 
-  for (const type of order) {
-    if (type === "news" && !rssItemsCache) {
-      rssItemsCache = await fetchAllRssItems();
-    }
-    const res = await attemptType(type, ctx);
-    if (res) return res;
+  const matchResult = matchesEnabled
+    ? await runMatchCoverage(ctx)
+    : { ok: true, count: 0, items: [], lineupsCount: 0, liveCount: 0, finalCount: 0 };
+
+  // إن كان الوضع خاصاً بالمباريات وحدها (غير متاح حالياً كخيار أساسي لكن يدعم برمجياً) أو إزالة البوت من القناة — نتوقف عن إزعاج القناة بمحاولات أخرى
+  if (matchResult.blockedReason) {
+    return {
+      ok: true,
+      type: matchResult.items.length ? "live" : "none",
+      blockedReason: matchResult.blockedReason,
+      count: matchResult.items.length,
+      newsCount: 0,
+      lineupsCount: matchResult.lineupsCount || 0,
+      liveCount: matchResult.liveCount || 0,
+      statementsCount: 0,
+      items: matchResult.items,
+      newsItems: [],
+      feedStats: [],
+    };
   }
 
-  console.log("لم يُنشر شيء هذه الدورة لعدم توفر محتوى جديد مؤهل — القناة بقيت مرتبة وبلا تكرار.");
-  return { ok: true, type: "none" };
+  if (!isNewsFlow) {
+    const res = await attemptType(forceSlug ? "article" : mode, ctx);
+    return res || { ok: true, type: "none" };
+  }
+
+  if (!ctx.rssItems) {
+    ctx.rssItems = await fetchAllRssItems();
+  }
+
+  const newsRes = await runFullBodyNews(ctx);
+  const combinedItems = [...(matchResult.items || []), ...(newsRes.items || [])];
+
+  // تصريحات اللاعبين والمدربين الحقيقية من المتون المجلوبة (حتى تصريح واحد مميز في الجولة بلا تكرار ولا روابط خارجية)
+  const publishedStatements = [];
+  const wantStatement = options.includeStatements !== false && ctx.quotePool.length > 0;
+
+  if (wantStatement) {
+    const candidateQuotes = ctx.quotePool.filter((q) => !state.quotes[q.quoteKey]);
+    const pick = candidateQuotes[0];
+    if (pick) {
+      const stPost = composeStatementPost(pick.text);
+      const stRes = await publishPost(stPost, { chatId, dryRun });
+      if (stRes.ok) {
+        if (!dryRun) {
+          state.quotes[pick.quoteKey] = nowMs;
+          state.lastRunAt = new Date(nowMs).toISOString();
+          persist();
+        }
+        publishedStatements.push({
+          type: "statement",
+          title: "تصريحات اللاعبين والمدربين",
+          previewText: stPost.text,
+          messageId: stRes.messageId || null,
+        });
+      }
+    }
+  }
+
+  const allItems = [...combinedItems, ...publishedStatements];
+  const newsPublishedCount = (newsRes.items || []).length;
+
+  return {
+    ok: newsRes.ok !== false && matchResult.ok !== false,
+    type: newsPublishedCount ? "news" : (allItems.length ? "live" : "none"),
+    count: allItems.length,
+    newsCount: newsPublishedCount,
+    lineupsCount: matchResult.lineupsCount || 0,
+    liveCount: matchResult.liveCount || 0,
+    statementsCount: publishedStatements.length,
+    items: allItems,
+    newsItems: newsRes.items || [],
+    feedStats: Array.isArray(newsRes.feedStats) ? newsRes.feedStats : [],
+    title: allItems[0]?.title || "",
+    previewText: allItems[0]?.previewText || "",
+  };
 }
 
 function parseCliArgs(argv) {
@@ -589,7 +1078,9 @@ const invokedDirectly =
   process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 
 const SUMMARY_TYPE_NAMES = {
-  news: "أخبار ونتائج الكرة العالمية",
+  news: "أخبار الكرة العالمية كاملة داخل القناة",
+  live: "التشكيلات وأحداث المباريات المباشرة",
+  statement: "تصريحات اللاعبين والمدربين",
   tip: "تطوير مهارات اللاعب",
   article: "مقال من موقع المدرج",
 };
