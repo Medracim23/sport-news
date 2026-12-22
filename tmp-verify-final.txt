@@ -1,0 +1,19 @@
+status=200 now=2026-12-22T12:28:01.978Z
+MID=307 photo=true videos=0 visLen=852 httpInText=false المصدر=false تفاصيل=false | 🔄 سوق الانتقالات والميركاتو  هل تكتمل المفاوضات؟.. تحرك جديد يقرب برشلونة من حسم صفقة هول
+MID=308 photo=false videos=0 visLen=1918 httpInText=false المصدر=false تفاصيل=false | ويبلغ طول فان آرلي 1.95 متر، كما سبق له تمثيل منتخبات هولندا للفئات السنية المختلفة، وانتق
+MID=309 photo=true videos=0 visLen=791 httpInText=false المصدر=false تفاصيل=false | 🌍 الكرة العالمية  كريستيانو يخسر رهان الشعبية أمام النصر.. والدليل من الكويت  قارن الصحفي
+MID=310 photo=false videos=0 visLen=1870 httpInText=false المصدر=false تفاصيل=false | وأوضح المريسل أن ريال مدريد زار الكويت يوم 16 مايو 2012، لخوض مباراة ضمن مهرجان رياضي احتف
+MID=311 photo=true videos=0 visLen=953 httpInText=false المصدر=false تفاصيل=false | 🌍 الكرة العالمية  باريديس يتفوق على ميسي ويتوج بجائزة أفضل رياضي في الأرجنتين لعام 2026  
+MID=312 photo=false videos=0 visLen=228 httpInText=false المصدر=false تفاصيل=false | ولم يحرز ميسي لقبه الخامس رغم تسجيله ثمانية أهداف في مونديال 2026 بعمر 39 عاما، قبل أن يعت
+MID=313 photo=true videos=0 visLen=866 httpInText=false المصدر=false تفاصيل=false | 🌍 الكرة العالمية  &quot;اتركوه وشأنه&quot;.. كلوب يخرج عن صمته برسالة قوية بعد أزمة موسيا
+MID=314 photo=false videos=0 visLen=2759 httpInText=false المصدر=false تفاصيل=false | وجاءت تصريحات المدرب الألماني في أعقاب الجدل الذي أثارته تصريحات عدد من كبار المسؤولين في 
+MID=315 photo=true videos=0 visLen=772 httpInText=false المصدر=false تفاصيل=false | 🌍 الكرة العالمية  إيفرا يفتح النار على فرنانديز: لا يستحق شارة القيادة  وجه النجم الفرنسي
+MID=316 photo=false videos=0 visLen=1676 httpInText=false المصدر=false تفاصيل=false | وأضاف: &quot;كم مرة دافعت عنهم؟ كنت أول من بادر بالرد عندما كان الجميع يهاجمون اللاعبين. م
+MID=317 photo=false videos=1 visLen=213 httpInText=false المصدر=false تفاصيل=false | 🎬 هدف&#33;  🏆 الدوري الإسباني (ليغا) ⚔️ ديبورتيفو لاكورونيا × ريال مدريد  ⚽ المسجّل: كيل
+MID=318 photo=true videos=0 visLen=952 httpInText=false المصدر=false تفاصيل=false | 🌍 الكرة العالمية  وسام رفيع.. تكريم رسمي لبيلينجهام ونجم تشيلسي  يستعد النجم الإنجليزي جو
+MID=319 photo=false videos=0 visLen=672 httpInText=false المصدر=false تفاصيل=false | تكريم للشخصيات صاحبة الإسهامات الاستثنائية  ويُمنح هذا التكريم للأشخاص الذين قدموا إسهامات
+MID=320 photo=false videos=0 visLen=1640 httpInText=false المصدر=false تفاصيل=true | 🌍 الكرة العالمية  برشلونة يربح من مونديال الأندية دون أن يلعب مباراة واحدة.. ما القصة؟  ي
+MID=321 photo=false videos=1 visLen=124 httpInText=false المصدر=false تفاصيل=false | 🎬 ملخص مباراة بالفيديو  🏆 الدوري الإسباني (ليغا) ⚔️ أتلتيك بيلباو × ريال بيتيس  📊 النتي
+MID=322 photo=false videos=0 visLen=1800 httpInText=false المصدر=false تفاصيل=false | 🌍 الكرة العالمية  بقلب مكسور.. محمد صلاح يودع الكينج محمد منير  نعى محمد صلاح، لاعب طرابز
+MID=323 photo=true videos=0 visLen=813 httpInText=false المصدر=false تفاصيل=false | 🌍 الكرة العالمية  ديغتياريوف يدعو الاتحاد الروسي لكرة القدم إلى بحث الانتقال إلى آسيا  وق
+MID=324 photo=false videos=0 visLen=488 httpInText=false المصدر=false تفاصيل=false | واعتبر ديغتياريوف أن انضمام روسيا سيزيد حدة المنافسة في الاتحاد الآسيوي، واقترح أن يصاحب ا
