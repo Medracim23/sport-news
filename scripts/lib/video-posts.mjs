@@ -43,9 +43,9 @@ export const DEFAULT_VIDEO_LIMITS = Object.freeze({
   maxExclusivePerRun: 1, // فيديو حصري متنوع واحد كحد أقصى لكل جولة
   exclusiveMinGapMs: 3 * 3600 * 1000, // مرة كل ~3 ساعات تقريباً (توازن هادئ لا يزعج)
   exclusiveAfterGoalGapMs: 25 * 60 * 1000, // لا يلاصق فيديو الهدف مباشرة بعد إرساله
-  maxGoalSummaryMatches: 28,
-  maxGoalMatchAgeHours: 30,
-  maxGoalVideoAgeHours: 30,
+  maxGoalSummaryMatches: 32,
+  maxGoalMatchAgeHours: 55,
+  maxGoalVideoAgeHours: 52,
   maxBundesPages: 26,
   maxJwMetaFetch: 70,
 });
@@ -55,6 +55,37 @@ const MAX_DIRECT_UPLOAD_BYTES = 45 * 1024 * 1024; // أقل من 50 مليون �
 const DEFAULT_DOWNLOAD_MAX_BYTES = 72 * 1024 * 1024; // لا ننزّل ملفات ضخمة (مثل ملفات خام 120–450MB) إطلاقاً
 
 /* ───────────────────────── أدوات مساعدة عامة ───────────────────────── */
+
+function yyyymmddAlgiersForVideo(ms) {
+  const d = new Date(Number(ms) + 60 * 60 * 1000); // توقيت الجزائر UTC+1 مثل بقية السكربتات
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}${m}${day}`;
+}
+
+function localMatchFromEspn(ev, lg) {
+  const id = String(ev?.id || "");
+  const state = ev?.status?.type?.state || "";
+  if (!id || !["pre", "in", "post"].includes(state)) return null;
+  const comps = Array.isArray(ev?.competitions?.[0]?.competitors) ? ev.competitions[0].competitors : [];
+  const h = comps.find((c) => c.homeAway === "home") || comps[0] || {};
+  const a = comps.find((c) => c.homeAway === "away") || comps[1] || {};
+  if (!h.team || !a.team) return null;
+  const hr = h.team.displayName || h.team.shortDisplayName || h.team.name || "";
+  const ar = a.team.displayName || a.team.shortDisplayName || a.team.name || "";
+  return {
+    id,
+    slug: lg.slug,
+    leagueNameAr: lg.nameAr,
+    leagueShortAr: lg.shortAr,
+    leaguePriority: lg.priority || 80,
+    state,
+    kickoffMs: Date.parse(ev.date || "") || 0,
+    home: { id: String(h.team?.id || ""), raw: hr, ar: teamArName(hr), score: Number(h.score) || 0 },
+    away: { id: String(a.team?.id || ""), raw: ar, ar: teamArName(ar), score: Number(a.score) || 0 },
+  };
+}
 
 export function isCleanArabicVideoCaption(captionHtml) {
   const raw = String(captionHtml || "");
@@ -455,6 +486,28 @@ export function ffmpegAvailable() {
   });
 }
 
+let ffmpegReadyPromise = null;
+/**
+ * يضمن توفر ffmpeg في وضع الضغط الافتراضي: بعض نسخ Ubuntu على GitHub runner لا تحتوي ffmpeg مثبّتاً مسبقاً
+ * (مقاسة حقلياً: ffmpeg missing). نُثبّته بـapt-get عبر sudo المتاح مجاناً على runner مرة واحدة لكل بيئة تشغيل
+ * (وبهذا تستفيد حتى وصلات النبضات التي بدأت قبل إضافة خطوة التثبيت في YAML!).
+ * لا يعمل مطلقاً في الاختبارات أو عند تمرير compressVideo مخصص من الخارج.
+ */
+function ensureFfmpegForDefaultCompress() {
+  if (ffmpegReadyPromise) return ffmpegReadyPromise;
+  ffmpegReadyPromise = (async () => {
+    if (await ffmpegAvailable()) return true;
+    try {
+      await execFileAsync("bash", ["-lc", "sudo -n apt-get update -qq && sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg"], {
+        timeout: 120000,
+        maxBuffer: 2 * 1024 * 1024,
+      });
+    } catch {}
+    return await ffmpegAvailable();
+  })();
+  return ffmpegReadyPromise;
+}
+
 async function ffmpegCompressToBuffer(buf, options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tgvid-"));
   const inFile = path.join(dir, "in.mp4");
@@ -526,7 +579,7 @@ async function defaultFetchJson(url, timeoutMs = 10000) {
   const ac = new AbortController();
   const t = setTimeout(() => ac.abort(), timeoutMs);
   try {
-    const r = await fetch(url, { headers: { "User-Agent": BROWSER_UA, Accept: "application/json,*/*" }, signal: ac.signal });
+    const r = await fetch(url, { headers: { "User-Agent": BROWSER_UA, Accept: "application/json, */*", "Accept-Language": "ar,en;q=0.8" }, signal: ac.signal });
     if (!r.ok) return null;
     return await r.json();
   } catch {
@@ -589,7 +642,12 @@ export async function runVideoCoverage(ctx) {
 
     let buf = dl.buffer;
     if (buf.length > compressAboveBytes) {
-      const comp = await compressVideo(buf, { maxBytes: DEFAULT_DOWNLOAD_MAX_BYTES });
+      let comp = null;
+      if (opts.compressVideo) {
+        comp = await compressVideo(buf, { maxBytes: DEFAULT_DOWNLOAD_MAX_BYTES });
+      } else if (await ensureFfmpegForDefaultCompress()) {
+        comp = await compressVideo(buf, { maxBytes: DEFAULT_DOWNLOAD_MAX_BYTES });
+      }
       if (comp && comp.length > 1000 && comp.length < buf.length) buf = comp;
     }
     if (buf.length > MAX_DIRECT_UPLOAD_BYTES) {
@@ -634,10 +692,35 @@ export async function runVideoCoverage(ctx) {
           }
         }
 
+        // جلب مباريات أيام (قبل يومين وقبل 3 أيام) لليغا الإسبانية أيضاً — لأن fetchScoreboardsForNow يجلب أمس واليوم وغداً فقط،
+        // بينما جولة يوم الأحد 20 ديسمبر أهدافها نُشرت على ESPN مساء الأحد والإثنين (عمرها ~38–47 ساعة يوم الثلاثاء)!
+        if (opts.skipExtraEspScoreboards !== true) {
+          try {
+            const extraDates = [2, 3].map((d) => yyyymmddAlgiersForVideo(nowMs - d * DAY_MS));
+            const lgEsp = { slug: "esp.1", nameAr: "الدوري الإسباني (ليغا)", shortAr: "الدوري الإسباني", priority: 99 };
+            const espnFetchJson =
+              typeof ctx.fetchEspnJson === "function" ? ctx.fetchEspnJson : (u) => defaultFetchJson(u, 10000);
+            const extraEvSets = await runPool(extraDates, 2, async (ymd) => {
+              let data = ctx.espnFixtures?.scoreboards?.[`esp.1:${ymd}`] || ctx.espnFixtures?.scoreboards?.[ymd] || null;
+              if (!data) data = await espnFetchJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/esp.1/scoreboard?dates=${ymd}`);
+              return Array.isArray(data?.events) ? data.events : [];
+            });
+            const knownIds = new Set(allMatches.map((x) => String(x?.id)));
+            for (const evs of extraEvSets) {
+              for (const ev of evs || []) {
+                const mObj = localMatchFromEspn(ev, lgEsp);
+                if (mObj && !knownIds.has(mObj.id)) {
+                  knownIds.add(mObj.id);
+                  allMatches.push(mObj);
+                }
+              }
+            }
+          } catch {}
+        }
+
         // مباريات الليغا (esp.1) تحتوي أغنى مقاطع أهداف فردية (14 هدفاً في 10 مباريات قِستها فعلياً!).
-        // نُوسّع النافذة حتى 30 ساعة بعد بداية المباراة لأن ESPN قد ينشر مقاطع الأهداف مساء يوم المباراة أو في صباح اليوم التالي،
-        // مع ذاكرة صارمة (vid: و goalev:) تمنع تكرار أي هدف أو فيديو سبق نشره، وفاصل 12 دقيقة على الأقل بين كل فيديو هدف!
-        const maxMatchAge = Number(limits.maxGoalMatchAgeHours || 30) * 3600 * 1000;
+        // نافذة 55 ساعة بعد بداية المباراة ومقاطع نُشرت خلال آخر 52 ساعة (جولة نهاية الأسبوع الأخيرة فقط، لا فيديوهات قديمة قديمة!)
+        const maxMatchAge = Number(limits.maxGoalMatchAgeHours || 55) * 3600 * 1000;
         const goalMatches = allMatches
           .filter(
             (m) =>
@@ -653,7 +736,7 @@ export async function runVideoCoverage(ctx) {
             if (sa !== sb) return sb - sa;
             return Number(b.kickoffMs) - Number(a.kickoffMs);
           })
-          .slice(0, Number(limits.maxGoalSummaryMatches || 28));
+          .slice(0, Number(limits.maxGoalSummaryMatches || 32));
 
         const summaries = new Map(ctx.availableSummaries instanceof Map ? [...ctx.availableSummaries.entries()] : Object.entries(ctx.availableSummaries || {}));
         const needSummary = goalMatches.filter((m) => !summaries.has(String(m.id)));
@@ -682,7 +765,7 @@ export async function runVideoCoverage(ctx) {
             const pubMs = Date.parse(v?.originalPublishDate || v?.published || "") || 0;
             // لصيق بالمباراة نفسها ونُشر خلال آخر 30 ساعة كحد أقصى (وليس قبل بدايتها)
             if (!pubMs || pubMs < Number(m.kickoffMs || 0) - 15 * 60 * 1000) continue;
-            if (nowMs - pubMs > Number(limits.maxGoalVideoAgeHours || 30) * 3600 * 1000 || pubMs > nowMs + 15 * 60 * 1000) continue;
+            if (nowMs - pubMs > Number(limits.maxGoalVideoAgeHours || 52) * 3600 * 1000 || pubMs > nowMs + 15 * 60 * 1000) continue;
 
             const dur = Number(v?.duration || 0);
             if (dur && (dur < 15 || dur > 150)) continue;
