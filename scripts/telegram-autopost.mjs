@@ -308,7 +308,7 @@ async function attemptType(type, ctx) {
       state.lastRunAt = new Date(nowMs).toISOString();
       persist();
     }
-    return { ok: true, type: "news", title: chosen.title };
+    return { ok: true, type: "news", title: chosen.title, previewText: post.text, imageUrl: post.imageUrl || "" };
   }
 
   if (type === "tip") {
@@ -331,7 +331,7 @@ async function attemptType(type, ctx) {
       state.lastRunAt = new Date(nowMs).toISOString();
       persist();
     }
-    return { ok: true, type: "tip", title: tip.title };
+    return { ok: true, type: "tip", title: tip.title, previewText: post.text, imageUrl: post.imageUrl || "" };
   }
 
   if (type === "article") {
@@ -359,7 +359,7 @@ async function attemptType(type, ctx) {
       state.lastRunAt = new Date(nowMs).toISOString();
       persist();
     }
-    return { ok: true, type: "article", title: chosen.title };
+    return { ok: true, type: "article", title: chosen.title, previewText: post.text, imageUrl: post.imageUrl || "" };
   }
 
   return null;
@@ -460,10 +460,48 @@ function parseCliArgs(argv) {
 const invokedDirectly =
   process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 
+const SUMMARY_TYPE_NAMES = { news: "أخبار كرة قدم حية", tip: "تطوير مهارات اللاعب", article: "مقال من موقع المدرج" };
+
+function reportRunToGithub(res, dryRun) {
+  const isDry = dryRun || (res && res.dryRun);
+  if (process.env.GITHUB_STEP_SUMMARY && res) {
+    const lines = [];
+    if (!res.ok) {
+      lines.push(`## ⚠️ تعذّر نشر المنشور`);
+      lines.push("");
+      lines.push("السبب باختصار: تأكد أنك أضفت البوت كمشرف في القناة مع صلاحية «نشر الرسائل»، وأنك وضعت الرمز الصحيح في سر GitHub باسم `TELEGRAM_BOT_TOKEN`.");
+    } else if (res.type === "none") {
+      lines.push(`## ℹ️ القناة بقيت هادئة هذه الدورة (لا يوجد محتوى جديد غير منشور سابقاً)`);
+    } else {
+      lines.push(isDry ? `## 🧪 تجربة آمنة ناجحة — هذا هو المنشور الذي سينزل في قناتك (لم يُرسل بعد الآن)` : `## ✅ تم إرسال المنشور إلى قناة Sport News بنجاح!`);
+      lines.push("");
+      lines.push(`**نوع المنشور:** ${SUMMARY_TYPE_NAMES[res.type] || res.type}`);
+      lines.push("");
+      if (res.previewText) {
+        const plainPreview = String(res.previewText).replace(/<\/?b>/g, "**");
+        lines.push("---");
+        lines.push("");
+        lines.push(plainPreview);
+        lines.push("");
+        lines.push("---");
+      }
+    }
+    try {
+      fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n", "utf8");
+    } catch {}
+  }
+  if (res && res.ok && res.type && res.type !== "none" && res.title) {
+    const safeTitle = String(res.title).replace(/[\r\n]+/g, " ").slice(0, 160);
+    const label = SUMMARY_TYPE_NAMES[res.type] || res.type;
+    console.log(`::notice title=${isDry ? "المعاينة جاهزة" : "نُشر في القناة"}::[${label}] ${safeTitle}`);
+  }
+}
+
 if (invokedDirectly) {
   const cli = parseCliArgs(process.argv.slice(2));
   runAutopost(cli).then(
     (res) => {
+      reportRunToGithub(res, cli.dryRun);
       process.exit(res && res.ok ? 0 : 1);
     },
     (err) => {
