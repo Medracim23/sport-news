@@ -78,6 +78,12 @@ jobs:
         if: steps.check.outputs.ready == 'true' && steps.guard.outputs.skip != 'true'
         run: timeout 40s node scripts/sync-bot-state.mjs pull .cache/telegram-state.json || true
 
+      - name: تثبيت ffmpeg لضغط مقاطع الأهداف الثقيلة (~45MB إلى ~5MB) قبل رفعها للقناة
+        if: steps.check.outputs.ready == 'true' && steps.guard.outputs.skip != 'true'
+        timeout-minutes: 4
+        run: |
+          command -v ffmpeg >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg) || echo "ffmpeg غير متاح — سيُستخدم الرفع المباشر عند الحجم المسموح."
+
       - name: حلقة النبضات التلقائية كل 10 دقائق داخل هذه الوصلة
         if: steps.check.outputs.ready == 'true' && steps.guard.outputs.skip != 'true'
         env:

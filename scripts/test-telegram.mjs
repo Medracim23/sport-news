@@ -30,8 +30,22 @@ import {
   composeNewsPost,
   composeTipPost,
   composeArticlePost,
+  sendVideoMultipart,
   DEFAULT_CHAT_ID,
 } from "./lib/telegram-common.mjs";
+
+import {
+  classifyEspnVideoTitle,
+  extractEspnMp4Url,
+  matchEspnGoalToEvent,
+  composeGoalVideoCaption,
+  extractJwMediaIds,
+  classifyBundesligaVideo,
+  composeBundesligaCaption,
+  pickJwMp4Source,
+  runVideoCoverage,
+  isCleanArabicVideoCaption,
+} from "./lib/video-posts.mjs";
 
 import {
   runAutopost,
@@ -531,7 +545,7 @@ await test("استخراج المتن الحقيقي: كووورة نظيفة، 
   assert.ok(!rtJoined.includes("t.co") && !rtJoined.includes("http"), "تجاهل التغريدات والروابط الخارجية");
 });
 
-await test("composeNewsPost الجديدة: بلا تفاصيل ولا المصدر ولا روابط خارجية ولا معاينة رابط، وتحمل كل المتن في كابشن أو متسلسلة نصية بلا سقوط ولا تكرار فقرات", () => {
+await test("composeNewsPost المختصر: الأخبار القصيرة كاملة، والطويلة تُختصر بميزانية مريحة بلا تكرار ولا قصّ جمل ولا روابط", () => {
   const longItem = {
     title: "ثنائية رائعة.. ريال مدريد يسحق سوسيداد برباعية ويقترب من اللقب",
     link: "https://www.kooora.com/news/real-madrid-sociedad-123456",
@@ -543,19 +557,28 @@ await test("composeNewsPost الجديدة: بلا تفاصيل ولا المص�
   const p = composeNewsPost(longItem);
   assert.equal(p.disablePreview, true);
 
-  // مسار الصورة: caption ≤ 1024 حرفاً مرئياً، وكل فقرة غير موجودة في الكابشن موجودة بالكامل في photoExtras
-  assert.ok(stripHtmlToPlain(p.caption).length <= 1024);
-  const photoAllPlain = [stripHtmlToPlain(p.caption), ...p.photoExtras.map(stripHtmlToPlain)].join("\n");
-  for (const para of longItem.bodyParagraphs) {
-    assert.ok(photoAllPlain.includes(para), "كل فقرة من متن الخبر موجودة داخل الرسائل المرسلة في مسار الصورة!");
-  }
+  const capPlain = stripHtmlToPlain(p.caption);
+  const exPlain = p.photoExtras.map(stripHtmlToPlain).join("\n\n");
+  assert.ok(capPlain.length <= 950, `الكابشن مضغوط <=950 حرفاً (الفعلي ${capPlain.length})`);
+  assert.ok(p.photoExtras.length <= 1, "رسالة متابعة واحدة قصيرة كحد أقصى في مسار الصورة (لا سلاسل طويلة!)");
+  assert.ok(exPlain.length <= 1950, "رسالة المتابعة القصيرة ضمن الحد");
+  assert.ok(capPlain.length + exPlain.length <= 2150, "مجموع النص المرئي للخبر الطويل أصبح خفيفاً ومريحاً للمتابع (~2 آلاف حرف بدل 10 آلاف)");
 
-  // مسار النص: text + textExtras يحملان المتن كاملاً دون فقدان أي فقرة
-  assert.ok(stripHtmlToPlain(p.text).length <= 3900);
-  const textAllPlain = [stripHtmlToPlain(p.text), ...p.textExtras.map(stripHtmlToPlain)].join("\n");
-  for (const para of longItem.bodyParagraphs) {
-    assert.ok(textAllPlain.includes(para), "كل فقرة من متن الخبر موجودة داخل الرسائل النصية!");
-  }
+  const presentIdx = [];
+  longItem.bodyParagraphs.forEach((para, idx) => {
+    const inCap = capPlain.includes(para);
+    const inEx = exPlain.includes(para);
+    assert.ok(!(inCap && inEx), `الفقرة ${idx} غير مكررة بين الكابشن ورسالة المتابعة!`);
+    if (inCap || inEx) presentIdx.push(idx);
+  });
+  assert.ok(presentIdx.length >= 8 && presentIdx.length < longItem.bodyParagraphs.length, `اختار مقدمة المتن المهمة (${presentIdx.length} فقرات من أصل ${longItem.bodyParagraphs.length}) دون تفريغه`);
+  assert.deepEqual(presentIdx, Array.from({ length: presentIdx.length }, (_, i) => i), "الفقرات المختارة هي فقرات البداية بترتيبها الحقيقي دون قفز عشوائي");
+
+  const noImg = composeNewsPost({ ...longItem, imageUrl: "" });
+  assert.equal(noImg.disablePreview, true);
+  assert.equal(noImg.imageUrl, "");
+  assert.ok(stripHtmlToPlain(noImg.text).length <= 2200, "مسار النص بلا صورة يحمل الخبر المختصر كله في رسالة واحدة مضغوطة");
+  assert.equal(noImg.textExtras.length, 0, "لا رسائل متتالية طويلة في مسار النص بلا صورة!");
 
   const checkClean = (s) => {
     assert.ok(!s.includes("<a "), "لا توجد وسوم روابط <a> إطلاقاً");
@@ -567,10 +590,23 @@ await test("composeNewsPost الجديدة: بلا تفاصيل ولا المص�
   };
   [p.caption, p.text, ...p.photoExtras, ...p.textExtras].forEach(checkClean);
 
-  // بلا صورة: disablePreview تظل true (لا بطاقة معاينة من رابط مقال أبداً)
-  const noImg = composeNewsPost({ ...longItem, imageUrl: "" });
-  assert.equal(noImg.disablePreview, true);
-  assert.equal(noImg.imageUrl, "");
+  // الأخبار القصيرة لا تُحذف منها فقرات — تبقى كما هي كاملة!
+  const shortParas = SKY_PARAS.slice(0, 4);
+  const sp = composeNewsPost({ title: "أستون فيلا يتغلب على تشيلسي", bucket: "world-football", bodyParagraphs: shortParas });
+  const spAll = [stripHtmlToPlain(sp.text)].join("\n");
+  for (const para of shortParas) assert.ok(spAll.includes(para), "الخبر القصير يحمل كل فقراته كاملة حرفياً");
+  assert.equal(sp.textExtras.length, 0);
+});
+
+await test("تقصير الفقرات العملاقة يكون عند نهايات الجمل فقط (لا قصّ نصف جملة ولا فقدان الحقائق)", () => {
+  const sentences = Array.from({ length: 14 }, (_, i) => `هذه جملة مكتملة تحمل رقم الحقيقة ${i + 1} عن أداء الفريق في اللقاء بشكل واضح ودقيق للغاية ليطمئن المتابع.`);
+  const giantPara = sentences.join(" ");
+  const p = composeNewsPost({ title: "تقرير مطوّل عن المباراة الكبيرة بين الفريقين", bodyParagraphs: [giantPara, "فقرة ختامية قصيرة إضافية تشرح الخلفية."], imageUrl: "https://images.example.com/a.jpg" });
+  const plainAll = [stripHtmlToPlain(p.caption), ...p.photoExtras.map(stripHtmlToPlain)].join("\n");
+  for (const sent of sentences) {
+    const token = `رقم الحقيقة ${sent.match(/رقم الحقيقة (\d+)/)[1]} `;
+    if (plainAll.includes(token)) assert.ok(plainAll.includes(sent), `الجملة التي ظهرت ظهرت كاملة حتى نقطتها الأخيرة ولم تُقصّ من وسطها: ${sent}`);
+  }
 });
 
 await test("تصريحات اللاعبين الحقيقية فقط: تقبل الجمل الطويلة بين «» أو \" مع فعل القول وتطرد الألقاب القصيرة", () => {
@@ -714,7 +750,7 @@ await test("محاكاة fetch كاملة (أخبار RSS + صفحات HTML + Te
 
     // نتحقق أن متن خبر ريال مدريد كُتب فعلاً داخل رسائل تيليجرام (بما فيها الفقرات الأخيرة وليس مجرد العنوان أو الملخص)!
     const allSentText = calls.map((c) => stripHtmlToPlain(c.body.caption ?? c.body.text ?? "")).join("\n");
-    assert.ok(allSentText.includes(KOOORA_PARAS[0]) && allSentText.includes(KOOORA_PARAS[11]), "أول وآخر فقرة من متن كووورة مكتوبتان حرفياً على القناة!");
+    assert.ok(allSentText.includes(KOOORA_PARAS[0]) && allSentText.includes(KOOORA_PARAS[5]), "فقرات بداية وحقائق خبر ريال مدريد مكتوبة داخل القناة (بتقصير مريح للطويل ولا روابط مصدر)");
     assert.ok(allSentText.includes(SKY_PARAS[5]), "آخر فقرة من خبر سكاي مكتوبة داخل القناة!");
     assert.ok(allSentText.includes("الطرد") || allSentText.includes("العشرة لاعبين") || allSentText.includes("عشرة لاعبين"), "تفاصيل خبر RT الحقيقية من المقال مكتوبة داخل القناة!");
 
@@ -1615,5 +1651,488 @@ await test("منظّف روابط «هاي كورة» القديمة يستهد�
   assert.deepEqual(findLegacyStubIds(sampleHtml), [230], "لا يُحذف إلا بلوك رسالة الروابط الخارجية hihi2.com بالقالب القديم وحده");
 });
 
+
+function makeFakeMp4(sizeBytes) {
+  const b = Buffer.alloc(sizeBytes, 0x42);
+  b.write("ftyp", 4, "ascii");
+  b.write("M4V ", 8, "ascii");
+  return b;
+}
+
+function buildJwSources() {
+  return [
+    { file: "https://cdn.jwplayer.com/manifests/TestId.mp4.mpd", type: "application/dash+xml" },
+    { file: "https://cdn.jwplayer.com/manifests/TestId.m3u8", type: "application/vnd.apple.mpegurl" },
+    { file: "https://cdn.jwplayer.com/videos/TestId-a180.mp4", type: "video/mp4", height: 180, width: 320, filesize: 8000000 },
+    { file: "https://cdn.jwplayer.com/videos/TestId-a270.mp4", type: "video/mp4", height: 270, width: 480, filesize: 11500000 },
+    { file: "https://cdn.jwplayer.com/videos/TestId-a406.mp4", type: "video/mp4", height: 406, width: 720, filesize: 17600000 },
+    { file: "https://cdn.jwplayer.com/videos/TestId-a720.mp4", type: "video/mp4", height: 720, width: 1280, filesize: 40100000 },
+    { file: "https://cdn.jwplayer.com/videos/TestId-aud.m4a", type: "audio/mp4", filesize: 1700000 },
+    { file: "https://cdn.jwplayer.com/videos/TestId-1080.mp4", type: "video/mp4", height: 1080, width: 1920, filesize: 78000000 },
+  ];
+}
+
+await test("sendVideoMultipart يرسل MP4 كملف FormData Multipart أصلي (وليس رابط URL) مع supports_streaming وبلا Content-Type يدوي", async () => {
+  const origFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init });
+    return { ok: true, status: 200, json: async () => ({ ok: true, result: { message_id: 777 } }) };
+  };
+  try {
+    process.env.TELEGRAM_BOT_TOKEN = "test-token-for-unit";
+    const r = await sendVideoMultipart({
+      chatId: "@SportNews2300",
+      video: makeFakeMp4(12000),
+      filename: "goal.mp4",
+      caption: "<b>🎬 هدف بالفيديو</b>",
+      duration: 59,
+    });
+    assert.equal(r.ok, true);
+    assert.equal(r.messageId, 777);
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].url.endsWith("/sendVideo"), "يستعمل method sendVideo لا sendMessage");
+    const init = calls[0].init;
+    assert.equal(init.headers, undefined, "لا ترويسة Content-Type يدوية كي يبني fetch حدود multipart بنفسه");
+    assert.ok(init.body instanceof FormData, "الجسم FormData Multipart فعلاً");
+    const fd = init.body;
+    assert.equal(fd.get("chat_id"), "@SportNews2300");
+    assert.equal(fd.get("supports_streaming"), "true");
+    assert.equal(fd.get("duration"), "59");
+    assert.equal(fd.get("parse_mode"), "HTML");
+    const vid = fd.get("video");
+    assert.ok(vid && typeof vid.arrayBuffer === "function", "حقل video هو ملف Blob قابل للقراءة وليس نص رابط!");
+    assert.equal(vid.size, 12000);
+    assert.equal(vid.type, "video/mp4");
+
+    const before = calls.length;
+    const rd = await sendVideoMultipart({ chatId: "@SportNews2300", video: makeFakeMp4(12000), caption: "تجربة" }, { dryRun: true });
+    assert.equal(rd.ok, true);
+    assert.equal(calls.length, before, "dryRun لا يرسل أي طلب شبكة إطلاقاً");
+  } finally {
+    globalThis.fetch = origFetch;
+    delete process.env.TELEGRAM_BOT_TOKEN;
+  }
+});
+
+await test("تصنيف مقاطع ESPN بدقة: الأهداف الفردية فقط تمر كأهداف (لا طرد ولا تصدية ولا مؤتمر فيه كلمة goals ولا ملخص كهدف مفرد)", () => {
+  const goalTitles = [
+    "Nelson Deossa finds the back of the net for Real Betis",
+    "Robert Navarro slots in the goal for Athletic Club",
+    "Adrián Niño slots in the goal for Málaga",
+    "Alfonso Herrero scores own goal",
+    "Kylian Mbappé scores from the spot",
+    "Kylian Mbappé scores in the 65'",
+    "Jude Bellingham finds the back of the net for Real Madrid",
+    "Adrián Niño gets on the scoresheet for Málaga",
+    "Marcos Llorente with a Spectacular Goal",
+    "Dávid Hancko gets on the scoresheet for Atletico Madrid",
+  ];
+  for (const t of goalTitles) assert.equal(classifyEspnVideoTitle(t), "goal", `هدف فردي حقيقي: ${t}`);
+
+  assert.notEqual(classifyEspnVideoTitle("Iñaki Williams sees red and is sent off"), "goal");
+  assert.equal(classifyEspnVideoTitle("Iñaki Williams sees red"), "skip");
+  assert.equal(classifyEspnVideoTitle("Alfonso Herrero makes a nice stop"), "skip");
+  assert.equal(classifyEspnVideoTitle("Sevilla vs. Racing Santander - Game Highlights"), "highlight");
+  assert.equal(classifyEspnVideoTitle("Alonso: Chelsea are conceding too many goals from small"), "presser");
+  assert.equal(classifyEspnVideoTitle("Hislop: Man United will feel hard done by in Arsenal defeat"), "presser");
+
+  const v = {
+    headline: "Adrián Niño slots in the goal for Málaga",
+    links: {
+      mobile: { href: "https://watch.auth.api.espn.com/video/auth/brightcove/123" },
+      source: { href: "https://espnmedia-cdn.akamaized.net/espn/media/16x9/wsc/2026/1220/abc/abc.mp4" },
+    },
+  };
+  assert.equal(extractEspnMp4Url(v), "https://espnmedia-cdn.akamaized.net/espn/media/16x9/wsc/2026/1220/abc/abc.mp4");
+});
+
+await test("استخراج معرّفات JWPlayer والجودات: يتجاهل m3u8/mpd والصوت m4a ويختار MP4 فيديو 720x406 بحجم مناسب", () => {
+  const html = 'data="https:\\/\\/cdn.jwplayer.com\\/videos\\/KUkT5hlt-xyz.mp4" {"mediaId":"RpeE6OF9"} https://cdn.jwplayer.com/videos/RpeE6OF9-1080.mp4';
+  assert.deepEqual(extractJwMediaIds(html).sort(), ["KUkT5hlt", "RpeE6OF9"].sort());
+
+  const chosen = pickJwMp4Source({ sources: buildJwSources() });
+  assert.ok(chosen, "وجد مصدر MP4");
+  assert.equal(chosen.height, 406, "اختار جودة 720x406 الواضحة وليس الصوت أو 1080p الضخم");
+  assert.ok(chosen.url.includes("TestId-a406.mp4"));
+  assert.ok(chosen.filesize <= 26 * 1024 * 1024);
+});
+
+await test("تصنيف فيديوهات الأندية والدوريات (JWPlayer) للأنواع الأربعة مع كابشنات عربية نظيفة وفلترة المحتوى غير المرغوب", () => {
+  const hl1 = classifyBundesligaVideo({ title: "Schalke 2-1 Borussia M'gladbach", duration: 123, tags: "LANG_EN,highlights" });
+  assert.equal(hl1.kind, "highlight");
+  const cap1 = composeBundesligaCaption(hl1);
+  assert.ok(cap1.includes("شالكه") && cap1.includes("بوروسيا مونشنغلادباخ") && cap1.includes("2 - 1"));
+  assert.ok(isCleanArabicVideoCaption(cap1));
+
+  const hl2 = classifyBundesligaVideo({ title: "Freiburg 2-1 VfB Stuttgart ", duration: 123, tags: "LANG_EN,DFL-OBJ-1" });
+  assert.equal(hl2.kind, "highlight", "ملخص مباراة 2-1 يُصنّف ملخصاً حتى لو نقص وسم highlights نصاً");
+  assert.ok(composeBundesligaCaption(hl2).includes("شتوتغارت"));
+
+  const goals = classifyBundesligaVideo({ title: "Top 5 goals from Matchday 14", duration: 57, tags: "LANG_EN,goals" });
+  assert.equal(goals.kind, "goals");
+  assert.ok(isCleanArabicVideoCaption(composeBundesligaCaption(goals)));
+
+  const pr = classifyBundesligaVideo({ title: "Niko Kovač: 'We want to stay top'", duration: 98, tags: "LANG_EN,presser,niko kovac" });
+  assert.equal(pr.kind, "presser");
+  assert.equal(pr.speakerAr, "نيكو كوفاك");
+  assert.ok(isCleanArabicVideoCaption(composeBundesligaCaption(pr)));
+
+  const tr = classifyBundesligaVideo({ title: "Saibari back training", duration: 15, tags: "Club Content" });
+  assert.equal(tr.kind, "training");
+  assert.ok(composeBundesligaCaption(tr).includes("تدريبات"));
+
+  assert.equal(classifyBundesligaVideo({ title: "BL2's December Goal of the Month nominees", duration: 150, tags: "bundesliga 2,Goal of the Month" }), null);
+  assert.equal(classifyBundesligaVideo({ title: "Women Bundesliga highlights", duration: 120, tags: "highlights,women" }), null);
+  assert.equal(classifyBundesligaVideo({ title: "Germany U21 vs France U21", duration: 120, tags: "highlights" }), null);
+  assert.equal(classifyBundesligaVideo({ title: "Muheim wins October's Goal of the Month!", duration: 23, tags: "Voting-Sieger" }), null);
+});
+
+await test("مطابقة مقطع الهدف بحدث الهدف الحقيقي تعطي المسجّل والدقيقة الصحيحة ولا تخترع مسجّلاً عند الشك", () => {
+  const NOWX = Date.parse("2026-12-20T20:00:00Z");
+  const m = {
+    id: "M901", slug: "esp.1", leagueNameAr: "الدوري الإسباني (ليغا)", leagueShortAr: "الدوري الإسباني",
+    kickoffMs: NOWX, state: "in",
+    home: { id: "11", ar: "رايو فايكانو", raw: "Rayo Vallecano", score: 1 },
+    away: { id: "22", ar: "مالاغا", raw: "Málaga", score: 1 },
+  };
+  const summary = {
+    keyEvents: [
+      { id: "EV1", type: { text: "Goal", type: "goal" }, clock: { displayValue: "3'", value: 180 }, scoringPlay: true, team: { id: "22", displayName: "Málaga" }, participants: [{ athlete: { displayName: "Adrián Niño" } }], text: "Goal! Rayo Vallecano 0, Málaga 1. Adrián Niño scores." },
+      { id: "EV2", type: { text: "Goal", type: "goal" }, clock: { displayValue: "22'", value: 1320 }, scoringPlay: true, team: { id: "11", displayName: "Rayo Vallecano" }, participants: [{ athlete: { displayName: "Isi Palazón" } }], text: "Goal! Rayo Vallecano 1, Málaga 1. Isi Palazón scores." },
+    ],
+  };
+  const r1 = matchEspnGoalToEvent({ headline: "Adrián Niño slots in the goal for Málaga", pubMs: NOWX + 20 * 60000 }, m, summary);
+  assert.ok(r1.goal, "وجد الهدف المقابل");
+  assert.ok(r1.goal.key.includes("EV1"), "ربطه بالهدف الأول للاعب أدريان نينيو لا بالهدف الثاني");
+  const cap1 = composeGoalVideoCaption(m, r1.goal);
+  assert.ok(cap1.includes("أدريان نينيو") && cap1.includes("3'") && cap1.includes("🎬"));
+  assert.ok(!cap1.includes("22'"));
+
+  // عنوان غير معروف اللاعب فيه («لقطة مذهلة» باسم غير موجود بين الأحداث وبدون دقيقة): لا يجب اختلاق مسجّل خاطئ!
+  const used = new Set([r1.goal.key]);
+  const rUnsure = matchEspnGoalToEvent({ headline: "Random Player with a Spectacular Goal", pubMs: NOWX + 30 * 60000 }, m, summary, used);
+  assert.equal(rUnsure.goal, null, "لا يُنسب الهدف لمسجّل غير مؤكد");
+  const capUnsure = composeGoalVideoCaption(m, rUnsure.goal);
+  assert.ok(capUnsure.includes("رايو فايكانو × مالاغا") && !capUnsure.includes("Random Player") && isCleanArabicVideoCaption(capUnsure));
+});
+
+await test("runVideoCoverage الكامل (بيانات اختبار بلا شبكة): أهداف حقيقية بالفيديو + فيديو حصري، وضغط الهدف الثقيل، ولا يكرر شيئاً بالجولة الثانية!", async () => {
+  const NOWV = Date.parse("2026-12-20T20:00:00Z");
+  const st = defaultState();
+  let persistCount = 0;
+  const m = {
+    id: "M1001", slug: "esp.1", leagueNameAr: "الدوري الإسباني (ليغا)", leagueShortAr: "الدوري الإسباني", leaguePriority: 99,
+    kickoffMs: NOWV - 50 * 60000, state: "in",
+    home: { id: "11", ar: "رايو فايكانو", raw: "Rayo Vallecano", score: 1 },
+    away: { id: "22", ar: "مالاغا", raw: "Málaga", score: 1 },
+  };
+  const summary = {
+    keyEvents: [
+      { id: "G1", type: { text: "Goal", type: "goal" }, clock: { displayValue: "3'", value: 180 }, scoringPlay: true, team: { id: "22", displayName: "Málaga" }, participants: [{ athlete: { displayName: "Adrián Niño" } }], text: "Goal! Rayo Vallecano 0, Málaga 1. Adrián Niño scores." },
+      { id: "G2", type: { text: "Goal", type: "goal" }, clock: { displayValue: "22'", value: 1320 }, scoringPlay: true, team: { id: "11", displayName: "Rayo Vallecano" }, participants: [{ athlete: { displayName: "Isi Palazón" } }], text: "Goal! Rayo Vallecano 1, Málaga 1. Isi Palazón scores." },
+    ],
+    videos: [
+      { id: "V1", headline: "Adrián Niño slots in the goal for Málaga", duration: 58, originalPublishDate: new Date(NOWV - 35 * 60000).toISOString(), links: { source: { href: "https://espnmedia-cdn.akamaized.net/g1.mp4" } } },
+      { id: "V2", headline: "Isi Palazón finds the back of the net for Rayo Vallecano", duration: 55, originalPublishDate: new Date(NOWV - 20 * 60000).toISOString(), links: { source: { href: "https://espnmedia-cdn.akamaized.net/g2.mp4" } } },
+      { id: "VR", headline: "Iñaki Williams sees red for bad tackle", duration: 30, originalPublishDate: new Date(NOWV - 18 * 60000).toISOString(), links: { source: { href: "https://espnmedia-cdn.akamaized.net/red.mp4" } } },
+      { id: "VS", headline: "Alfonso Herrero makes a nice stop", duration: 25, originalPublishDate: new Date(NOWV - 17 * 60000).toISOString(), links: { source: { href: "https://espnmedia-cdn.akamaized.net/save.mp4" } } },
+      { id: "VP", headline: "Alonso: Chelsea are conceding too many goals", duration: 33, originalPublishDate: new Date(NOWV - 15 * 60000).toISOString(), links: { source: { href: "https://espnmedia-cdn.akamaized.net/press.mp4" } } },
+      { id: "VH", headline: "Rayo Vallecano vs. Málaga - Game Highlights", duration: 70, originalPublishDate: new Date(NOWV - 10 * 60000).toISOString(), links: { source: { href: "https://espnmedia-cdn.akamaized.net/hl.mp4" } } },
+    ],
+  };
+
+  const jwMetas = {
+    JwHl1234: { title: "Bayern Munich 2-0 Werder Bremen", duration: 123, pubdate: Math.floor((NOWV - 30 * 3600000) / 1000), tags: "LANG_EN,highlights", sources: buildJwSources() },
+    JwPr1234: { title: "Kompany: 'We have to find a way'", duration: 83, pubdate: Math.floor((NOWV - 20 * 3600000) / 1000), tags: "LANG_EN,presser", sources: buildJwSources() },
+  };
+  const downloads = [];
+  const sent = [];
+  const compressCalls = [];
+  const ctxBase = {
+    state: st,
+    nowMs: NOWV,
+    chatId: "@SportNews2300",
+    dryRun: false,
+    persist: () => { persistCount++; },
+    availableMatches: [m],
+    availableSummaries: new Map([[String(m.id), summary]]),
+    videoOptions: {
+      limits: { maxGoalsPerRun: 2, goalMinGapMs: 0, goalAfterExclusiveGapMs: 0, exclusiveMinGapMs: 0, exclusiveAfterGoalGapMs: 0 },
+      compressAboveBytes: 5000,
+      downloadVideo: async (url) => { downloads.push(url); return { ok: true, buffer: makeFakeMp4(20000), bytes: 20000 }; },
+      compressVideo: async (buf) => { compressCalls.push(buf.length); return makeFakeMp4(4500); },
+      fetchText: async (url) => url.includes("sitemap.xml") ? '<urlset><url><loc>https://www.bundesliga.com/en/bundesliga/news/video-highlights-1</loc></url></urlset>' : '<html>https://cdn.jwplayer.com/videos/JwHl1234.mp4 "mediaId":"JwPr1234"</html>',
+      fetchJson: async (url) => {
+        const id = url.split("/").pop();
+        return jwMetas[id] ? { playlist: [jwMetas[id]] } : null;
+      },
+      sendVideoFn: async (payload) => { sent.push(payload); return { ok: true, messageId: 5000 + sent.length, method: "sendVideo" }; },
+    },
+  };
+  // استجابة JWPlayer الحقيقية ملفوفة داخل { playlist: [ ... ] }
+  ctxBase.videoOptions.fetchJson = async (url) => {
+    const id = url.split("/").pop();
+    return jwMetas[id] ? { playlist: [jwMetas[id]] } : null;
+  };
+
+  const r1 = await runVideoCoverage(ctxBase);
+  assert.equal(r1.goalVideosCount, 2, `نُشر فيديوا الهدفين الحقيقيين (نُشر ${r1.goalVideosCount})`);
+  assert.equal(r1.exclusiveVideosCount, 1, "نُشر فيديو حصري واحد متنوع");
+  assert.equal(sent.length, 3);
+  assert.ok(!downloads.some((u) => u.includes("red.mp4") || u.includes("save.mp4") || u.includes("press.mp4")), "لم يُنزّل ولم يُرسل فيديو طرد أو تصدية أو مؤتمر حمراء كهدف!");
+  const goalSentCaps = sent.slice(0, 2).map((x) => x.caption).join("\n");
+  assert.ok(goalSentCaps.includes("أدريان نينيو") && goalSentCaps.includes("🎬"), "كابشن الفيديو يحمل اسم المسجّل العربي الحقيقي");
+  for (const s of sent) {
+    assert.ok(Buffer.isBuffer(s.video) && s.video.length === 4500, "الفيديو المرفوع هو النسخة المضغوطة (~4.5KB في الاختبار من 20KB قبل الضغط)!");
+    assert.ok(isCleanArabicVideoCaption(s.caption), "كل الكابشنات نظيفة بلا روابط ولا كلمة المصدر");
+  }
+  assert.equal(st.lastGoalVideoAt, NOWV);
+  assert.ok(st.sentVideos["vid:V1"] && st.sentVideos["vid:V2"], "الفيديوهات المُرسلة مسجّلة في الذاكرة");
+
+  const stAfterR1 = JSON.stringify(st);
+  // الجولة الثانية قد تكمل فيديو حصرياً من نوع آخر غير منشور (presser)، لكنها لا تعيد أي فيديو هدف نُشر ولا أي فيديو حصري نُشر
+  const captionsSentSoFar = sent.map((x) => x.caption);
+  const r2 = await runVideoCoverage({ ...ctxBase, nowMs: NOWV + 1000 });
+  assert.equal(r2.goalVideosCount, 0, "لا يُعاد فيديو أهداف أُرسل سابقاً حتى مع إيقاف مهلات التباعد!");
+  for (const it of r2.items) {
+    assert.ok(!captionsSentSoFar.includes(it.previewText), "الفيديو الحصري المرسل في الجولة الثانية جديد لم يُنشر من قبل!");
+  }
+  // بعد إرسال كل العناصر المتوفرة في البيانات التجريبية (هدفان + ملخص + مؤتمر)، الجولة الثالثة ترسل صفر!
+  await runVideoCoverage({ ...ctxBase, nowMs: NOWV + 2000 });
+  const totalSentNow = sent.length;
+  const r4 = await runVideoCoverage({ ...ctxBase, nowMs: NOWV + 3000 });
+  assert.equal(r4.goalVideosCount + r4.exclusiveVideosCount, 0, "بعد استهلاك جميع الفيديوهات المتوفرة لا يُرسل شيء في الجولات التالية (صفر تكرار!)");
+  assert.equal(sent.length, totalSentNow);
+
+  // dryRun لا يُنزّل ولا يرسل ولا يغيّر الذاكرة ولا persist
+  const stClean = defaultState();
+  const snapClean = JSON.stringify(stClean);
+  const stStartSent = sent.length;
+  const d1 = await runVideoCoverage({
+    ...ctxBase,
+    state: stClean,
+    dryRun: true,
+    persist: () => { throw new Error("dryRun must not persist!"); },
+    videoOptions: {
+      ...ctxBase.videoOptions,
+      downloadVideo: async () => { throw new Error("dryRun must not download videos!"); },
+      sendVideoFn: async () => { throw new Error("dryRun must not send!"); },
+    },
+  });
+  assert.ok(d1.goalVideosCount >= 1 || d1.exclusiveVideosCount >= 1, "dryRun يعطي معاينة الفيديوهات المقترحة دون تنفيذ");
+  assert.equal(JSON.stringify(stClean), snapClean, "state بقي مطابقاً حرفياً في dryRun");
+  assert.equal(sent.length, stStartSent);
+  assert.ok(persistCount >= 1 && stAfterR1 !== JSON.stringify(defaultState()));
+});
+
+await test("الفيديوهات الحصرية تتنوع بالتدوير (ملخص ← مؤتمر ← أهداف مختارة ← تدريب) مع فاصل 3 ساعات افتراضي لا يزعج القناة", async () => {
+  const NOW0 = Date.parse("2026-12-20T20:00:00Z");
+  const st = defaultState();
+  const itemsMeta = {
+    BwHl1111: { title: "Bayer Leverkusen 4-1 Eintracht Frankfurt", duration: 123, pubdate: Math.floor((NOW0 - 10 * 3600000) / 1000), tags: "LANG_EN,highlights", sources: buildJwSources() },
+    BwPr1111: { title: "Kompany: 'We have to find a way'", duration: 83, pubdate: Math.floor((NOW0 - 10 * 3600000) / 1000), tags: "LANG_EN,presser", sources: buildJwSources() },
+    BwGl1111: { title: "Top 5 goals from Matchday 14", duration: 57, pubdate: Math.floor((NOW0 - 10 * 3600000) / 1000), tags: "LANG_EN,goals", sources: buildJwSources() },
+    BwTr1111: { title: "Saibari back training", duration: 45, pubdate: Math.floor((NOW0 - 10 * 3600000) / 1000), tags: "training", sources: buildJwSources() },
+  };
+  // ضبط أحجام MP4 داخل sources لهذه المعرفات حتى لا يتعارض الرابط مع id
+  for (const [k, mObj] of Object.entries(itemsMeta)) {
+    mObj.sources = mObj.sources.map((s) => ({ ...s, file: String(s.file).replace("TestId", k) }));
+  }
+  const seenKinds = [];
+  let tNow = NOW0;
+  for (let run = 0; run < 4; run++) {
+    tNow = NOW0 + run * 3.2 * 3600000; // نبضات متباعدة بأكثر من 3 ساعات حسب السقف الافتراضي
+    const r = await runVideoCoverage({
+      state: st, nowMs: tNow, chatId: "@SportNews2300", dryRun: false, persist: () => {},
+      videoOptions: {
+        skipGoals: true,
+        downloadVideo: async () => ({ ok: true, buffer: makeFakeMp4(8000), bytes: 8000 }),
+        fetchText: async (url) => url.includes("sitemap.xml") ? "<urlset></urlset>" : 'https://cdn.jwplayer.com/videos/BwHl1111.mp4 "mediaId":"BwPr1111" "mediaId":"BwGl1111" "mediaId":"BwTr1111"',
+        fetchJson: async (url) => itemsMeta[url.split("/").pop()] ? { playlist: [itemsMeta[url.split("/").pop()]] } : null,
+        sendVideoFn: async () => ({ ok: true, messageId: run + 1, method: "sendVideo" }),
+      },
+    });
+    assert.equal(r.exclusiveVideosCount, 1, `الجولة ${run + 1} نشرت فيديو حصرياً واحداً`);
+    seenKinds.push(r.items[0].videoKind);
+  }
+  assert.equal(new Set(seenKinds).size, 4, `أربعة أنواع مختلفة متتالية بلا رتابة: ${seenKinds.join(",")}`);
+
+  // جولة قريبة بعد 10 دقائق فقط من آخر فيديو حصري: الفاصل الافتراضي (3 ساعات) يمنع الإزعاج!
+  const rSoon = await runVideoCoverage({
+    state: st, nowMs: tNow + 10 * 60000, chatId: "@SportNews2300", dryRun: false, persist: () => {},
+    videoOptions: { skipGoals: true },
+  });
+  assert.equal(rSoon.exclusiveVideosCount, 0, "لا فيديو حصري مبكر قبل مرور فاصل الـ3 ساعات!");
+});
+
+await test("ذاكرة الفيديوهات sentVideos ووقت آخر فيديو تُدمج ولا تضيع وpruneState يحذف ما مضى عليه 14 يوماً فقط", () => {
+  const t1 = Date.now() - 2 * 24 * 3600 * 1000;
+  const t2 = Date.now() - 1 * 24 * 3600 * 1000;
+  const a = { sentVideos: { "vid:1": t1, "jw:abc": t1 - 5000 }, lastGoalVideoAt: t1, lastExclusiveVideoAt: t2, lastVideoKind: "presser" };
+  const b = { sentVideos: { "vid:1": t1 + 5000, "vid:2": t2 }, lastGoalVideoAt: t1 + 2000, lastExclusiveVideoAt: 0, lastVideoKind: "highlight" };
+  const m = mergeStates(a, b);
+  assert.equal(m.sentVideos["vid:1"], t1 + 5000);
+  assert.equal(m.sentVideos["vid:2"], t2);
+  assert.equal(m.lastGoalVideoAt, t1 + 2000);
+  assert.equal(m.lastExclusiveVideoAt, t2);
+  assert.equal(a.sentVideos["vid:1"], t1, "الكائن الأصلي لم يُغيّر");
+
+  const old = Date.now() - 15 * 24 * 3600 * 1000;
+  m.sentVideos["old"] = old;
+  pruneState(m, Date.now());
+  assert.equal(m.sentVideos.old, undefined, "حُذف معرّف قديم >14 يوماً");
+  assert.ok(m.sentVideos["vid:1"] && m.sentVideos["vid:2"], "بقيت المعرّفات الحديثة");
+});
+
+await test("تكامل runAutopost الحقيقي عبر global.fetch وهمي: فيديو هدف يرفع Multipart FormData بملف أصلي ولا يكرر، ولو فشل التنزيل تبقى الأخبار والأهداف النصية تعمل!", async () => {
+  const NOWE = NOW + 10 * 24 * 3600 * 1000; // وقت بعيد لعدم تعارض أي ذاكرة سابقة
+  const startMs = NOWE - 50 * 60000;
+  const ymd = new Date(startMs).toISOString().slice(0, 10).replace(/-/g, "");
+  const ev = {
+    id: "ESP777", date: new Date(startMs).toISOString(),
+    status: { type: { state: "in", shortDetail: "48'" } },
+    competitions: [{ competitors: [
+      { homeAway: "home", score: "0", team: { id: "201", displayName: "Rayo Vallecano" } },
+      { homeAway: "away", score: "1", team: { id: "202", displayName: "Málaga" } },
+    ] }],
+  };
+  const espnFixtures = {
+    scoreboards: { [`esp.1:${ymd}`]: { events: [ev] } },
+    summaries: {
+      ESP777: {
+        header: { competitions: [{ status: { type: { state: "in" } }, competitors: [
+          { homeAway: "home", score: "0", team: { id: "201" } },
+          { homeAway: "away", score: "1", team: { id: "202" } },
+        ] }] },
+        keyEvents: [{ id: "K777", type: { text: "Goal", type: "goal" }, clock: { displayValue: "3'", value: 180 }, scoringPlay: true, team: { id: "202", displayName: "Málaga" }, participants: [{ athlete: { displayName: "Adrián Niño" } }], text: "Goal! Rayo Vallecano 0, Málaga 1. Adrián Niño scores." }],
+        videos: [
+          { id: "CLIP777", headline: "Adrián Niño slots in the goal for Málaga", duration: 58, originalPublishDate: new Date(NOWE - 30 * 60000).toISOString(), links: { source: { href: "https://espnmedia-cdn.akamaized.net/test777.mp4" } } },
+        ],
+      },
+    },
+  };
+
+  const calls = [];
+  const origFetch = globalThis.fetch;
+  process.env.TELEGRAM_BOT_TOKEN = "fake-token-esp";
+  globalThis.fetch = async (url, init) => {
+    const method = String(url).split("/").pop();
+    const entry = { url: String(url), method, form: init?.body instanceof FormData ? init.body : null, json: null };
+    if (!entry.form && init?.body && typeof init.body === "string") entry.json = JSON.parse(init.body);
+    calls.push(entry);
+    return { ok: true, status: 200, json: async () => ({ ok: true, result: { message_id: calls.length + 1000 } }) };
+  };
+
+  try {
+    const stFile = path.join(tmpRoot, `video-int-${Date.now()}.json`);
+    const r1 = await runAutopost({
+      mode: "news", rssItems: [], fetchBodies: false, includeStatements: false, enableMatches: true, enableVideos: true, skipMatchCoverage: true,
+      maxNews: 1, nowMs: NOWE, stateFile: stFile, espnFixtures, matchLeagues: [{ slug: "esp.1", nameAr: "الدوري الإسباني (ليغا)", shortAr: "الدوري الإسباني", priority: 99 }],
+      videoOptions: {
+        limits: { maxGoalsPerRun: 1, goalMinGapMs: 0, exclusiveMinGapMs: 999 * 3600 * 1000 },
+        skipExclusive: true,
+        compressAboveBytes: 5000,
+        downloadVideo: async () => ({ ok: true, buffer: makeFakeMp4(20000), bytes: 20000 }),
+        compressVideo: async () => makeFakeMp4(4000),
+      },
+    });
+    const videoCalls = calls.filter((c) => c.method === "sendVideo");
+    assert.equal(videoCalls.length, 1, "أُرسل فيديو هدف واحد عبر sendVideo الفعلي!");
+    assert.ok(videoCalls[0].form instanceof FormData, "وصل تيليجرام Multipart FormData");
+    assert.ok(videoCalls[0].form.get("video").size === 4000, "الملف المرفوع هو البايتات المضغوطة (Blob) لا رابط MP4 خارجي!");
+    const capInFd = String(videoCalls[0].form.get("caption"));
+    assert.ok(capInFd.includes("أدريان نينيو") && capInFd.includes("هدف"), "كابشن الفيديو في الحقل الفعلي لرسالة Telegram");
+    assert.equal(r1.goalVideosCount, 1);
+
+    // الجولة الثانية بنفس stateFile: لا إعادة لنفس فيديو الهدف (حتى لو محا وقتاً لاحقاً)
+    const r2 = await runAutopost({
+      mode: "news", rssItems: [], fetchBodies: false, includeStatements: false, enableVideos: true, skipMatchCoverage: true,
+      maxNews: 1, nowMs: NOWE + 20 * 60000, stateFile: stFile, espnFixtures, matchLeagues: [{ slug: "esp.1", nameAr: "الدوري الإسباني (ليغا)", shortAr: "الدوري الإسباني", priority: 99 }],
+      videoOptions: {
+        limits: { maxGoalsPerRun: 1, goalMinGapMs: 0, exclusiveMinGapMs: 999 * 3600 * 1000 },
+        skipExclusive: true,
+        compressAboveBytes: 5000,
+        downloadVideo: async () => ({ ok: true, buffer: makeFakeMp4(20000), bytes: 20000 }),
+        compressVideo: async () => makeFakeMp4(4000),
+      },
+    });
+    assert.equal(r2.goalVideosCount, 0, "الذاكرة المحفوظة في stateFile منعت تكرار فيديو الهدف!");
+
+    // فشل تنزيل فيديو هدف جديد لا يوقف نشر الأخبار ولا يرمي استثناءً
+    const stateFailCheck = defaultState();
+    const mObj = { id: "Mfail", slug: "esp.1", leagueNameAr: "الدوري الإسباني (ليغا)", leagueShortAr: "الدوري الإسباني", kickoffMs: NOWE, state: "in", home: { id: "1", ar: "ريال مدريد", raw: "Real Madrid", score: 1 }, away: { id: "2", ar: "برشلونة", raw: "Barcelona", score: 0 } };
+    const sumFail = {
+      keyEvents: [{ id: "KF", type: { text: "Goal", type: "goal" }, clock: { displayValue: "12'", value: 720 }, scoringPlay: true, team: { id: "1", displayName: "Real Madrid" }, participants: [{ athlete: { displayName: "Vinicius Junior" } }], text: "Goal! Real Madrid 1, Barcelona 0." }],
+      videos: [{ id: "VF", headline: "Vinicius Junior slots in the goal for Real Madrid", duration: 50, originalPublishDate: new Date(NOWE + 15 * 60000).toISOString(), links: { source: { href: "https://cdn.example/vf.mp4" } } }],
+    };
+    const rf = await runVideoCoverage({
+      state: stateFailCheck, nowMs: NOWE + 20 * 60000, chatId: "@SportNews2300", dryRun: false, persist: () => {},
+      availableMatches: [mObj], availableSummaries: new Map([[mObj.id, sumFail]]),
+      videoOptions: {
+        skipExclusive: true,
+        limits: { goalMinGapMs: 0, goalAfterExclusiveGapMs: 0 },
+        downloadVideo: async () => ({ ok: false, error: "network-down" }),
+      },
+    });
+    assert.equal(rf.goalVideosCount, 0);
+    assert.equal(stateFailCheck.lastGoalVideoAt, 0, "فشل التنزيل لم يستهلك حصة الوقت ولم يُسجّل هدفاً مرسلاً");
+    assert.deepEqual(stateFailCheck.sentVideos, {});
+  } finally {
+    globalThis.fetch = origFetch;
+    delete process.env.TELEGRAM_BOT_TOKEN;
+  }
+});
+
+
+await test("ملخصات مباريات الليغا «Game Highlights» من summary.videos تُنشر كفيديو حصري ملخصاً للمباراة (بالنوادي والنتيجة فقط بلا ذكر لاعب) وتُحفظ في الذاكرة", async () => {
+  const NOWH = Date.parse("2026-12-22T20:00:00Z");
+  const st = defaultState();
+  const m = {
+    id: "M777", slug: "esp.1", leagueNameAr: "الدوري الإسباني (ليغا)", leagueShortAr: "الدوري الإسباني",
+    kickoffMs: NOWH - 24 * 3600 * 1000, state: "post",
+    home: { id: "11", ar: "أتلتيك بيلباو", raw: "Athletic Club", score: 1 },
+    away: { id: "22", ar: "ريال بيتيس", raw: "Real Betis", score: 2 },
+  };
+  const sum = {
+    keyEvents: [],
+    videos: [
+      { id: "HL999", headline: "Athletic Club vs. Real Betis - Game Highlights", duration: 69, originalPublishDate: new Date(NOWH - 21 * 3600 * 1000).toISOString(), links: { source: { href: "https://espnmedia-cdn.akamaized.net/espn/media/16x9/wsc/hl.mp4" } } },
+      { id: "PR999", headline: "Alonso: Chelsea are conceding too many goals from small chances", duration: 33, originalPublishDate: new Date(NOWH - 20 * 3600 * 1000).toISOString(), links: { source: { href: "https://espnmedia-cdn.akamaized.net/espn/media/common/pr.mp4" } } },
+    ],
+  };
+  const sent = [];
+  const r1 = await runVideoCoverage({
+    state: st, nowMs: NOWH, chatId: "@SportNews2300", dryRun: false, persist: () => {},
+    availableMatches: [m], availableSummaries: new Map([[m.id, sum]]),
+    videoOptions: {
+      skipGoals: true,
+      limits: { exclusiveMinGapMs: 0, exclusiveAfterGoalGapMs: 0 },
+      fetchText: async () => "<urlset></urlset>",
+      fetchJson: async () => null, // لا شيء من JWPlayer — نريد أن نثبت أن مصدر ESPN وحده كفيل!
+      downloadVideo: async (url) => {
+        assert.ok(!url.includes("pr.mp4"), "مؤتمر ألونسو فيه كلمة goals لم يُختر كملخص مباراة!");
+        return { ok: true, buffer: makeFakeMp4(45000), bytes: 45000 };
+      },
+      compressAboveBytes: 30000,
+      compressVideo: async (buf) => { assert.equal(buf.length, 45000); return makeFakeMp4(8000); },
+      sendVideoFn: async (p) => { sent.push(p); return { ok: true, messageId: 1, method: "sendVideo" }; },
+    },
+  });
+  assert.equal(r1.exclusiveVideosCount, 1);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].video.length, 8000, "ضُغط ملخص 45KB (محاكاة للملف الثقيل) إلى 8KB قبل الرفع!");
+  assert.ok(sent[0].caption.includes("ملخص مباراة بالفيديو") && sent[0].caption.includes("أتلتيك بيلباو") && sent[0].caption.includes("1 - 2"));
+  assert.ok(!sent[0].caption.includes("ألونسو") && isCleanArabicVideoCaption(sent[0].caption));
+  assert.ok(st.sentVideos["vid:HL999"], "حُفظ مفتاح الفيديو في ذاكرة القناة فلا يتكرر");
+
+  const r2 = await runVideoCoverage({
+    state: st, nowMs: NOWH + 4 * 3600 * 1000, chatId: "@SportNews2300", dryRun: false, persist: () => {},
+    availableMatches: [m], availableSummaries: new Map([[m.id, sum]]),
+    videoOptions: { skipGoals: true, fetchText: async () => "<urlset></urlset>", fetchJson: async () => null },
+  });
+  assert.equal(r2.exclusiveVideosCount, 0, "لا يعيد نشر نفس ملخص اللقاء!");
+});
+
 fs.rmSync(tmpRoot, { recursive: true, force: true });
-console.log(`\n🎉 جميع الاختبارات (${passed}) نجحت بنجاح! المتن كاملاً داخل القناة، والتشكيلات قبل المباريات، والأهداف والبطاقات والتسلل والـVAR بلا تكرار.`);
+console.log(`\n🎉 جميع الاختبارات (${passed}) نجحت بنجاح! أخبار القناة مختصرة ومريحة (القصيرة كاملة والطويلة ~1.6 آلاف حرف بفقرات تامة)، وتشكيلات وأحداث بلا تكرار، وفيديوهات أهداف ومقاطع كروية أصلية MP4 داخل القناة.`);

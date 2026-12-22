@@ -758,23 +758,105 @@ function packParagraphsPlain(introPlainHtml, plainParagraphs, maxPlain, maxFirst
   return chunks;
 }
 
+// ميزانية أخبار القناة المختصرة: المقالات الطويلة كانت تصل 10 آلاف حرف (3-4 رسائل متتالية طويلة وتُحبط المتابع).
+// الآن نختار أهم بداية المتن بفقرات كاملة غير مقطوعة (~1650 حرفاً للمتن كحد أقصى، فالأخبار القصيرة تبقى كاملة كما هي!)
+// مع كابشن قصير أو رسالة نصية واحدة عند غياب الصورة، ورسالة متابعة واحدة خفيفة كحد أقصى بلا أي تكرار.
+export const NEWS_CHANNEL_BODY_BUDGET = 1650;
+const NEWS_CHANNEL_CAPTION_PLAIN_MAX = 935;
+
+function splitAtCommasIfLong(sentence, maxLen) {
+  const s = String(sentence || "").trim();
+  if (s.length <= maxLen) return [s];
+  const chunks = [];
+  const parts = s.split(/،\s+/);
+  let cur = "";
+  for (let i = 0; i < parts.length; i++) {
+    const piece = (i < parts.length - 1 ? `${parts[i]}،` : parts[i]).trim();
+    if (!piece) continue;
+    if (piece.length > maxLen) {
+      if (cur) { chunks.push(cur.trim()); cur = ""; }
+      let rest = piece;
+      while (rest.length > maxLen) {
+        const sp = rest.slice(0, maxLen).lastIndexOf(" ");
+        const cut = sp > Math.floor(maxLen * 0.5) ? sp : maxLen;
+        chunks.push(rest.slice(0, cut).trim());
+        rest = rest.slice(cut).trim();
+      }
+      if (rest) cur = rest;
+      continue;
+    }
+    const cand = cur ? `${cur} ${piece}` : piece;
+    if (cand.length <= maxLen) cur = cand;
+    else { chunks.push(cur.trim()); cur = piece; }
+  }
+  if (cur) chunks.push(cur.trim());
+  return chunks.filter(Boolean);
+}
+
+function buildShortNewsBlocks(paragraphs, bodyBudget = NEWS_CHANNEL_BODY_BUDGET) {
+  const blocks = [];
+  for (const raw of paragraphs) {
+    const p = String(raw || "").replace(/\s+/g, " ").trim();
+    if (!p) continue;
+    if (p.length <= 420) {
+      blocks.push(p);
+    } else {
+      // فقرة واحدة عملاقة نادرة: نجمع جملها التامة في كتل قصيرة متتالية دون قصّ أي جملة من المنتصف
+      const sentences = p.split(/(?<=[.!?؟]["'»”)\]]*)\s+/).map((s) => s.trim()).filter(Boolean);
+      let cur = "";
+      const flushCur = () => { if (cur) { blocks.push(cur.trim()); cur = ""; } };
+      for (const s of sentences) {
+        if (s.length > 520) {
+          flushCur();
+          for (const piece of splitAtCommasIfLong(s, 480)) blocks.push(piece);
+          continue;
+        }
+        const cand = cur ? `${cur} ${s}` : s;
+        if (cand.length <= 420) cur = cand;
+        else { flushCur(); cur = s; }
+      }
+      flushCur();
+    }
+  }
+
+  const picked = [];
+  let total = 0;
+  for (const b of blocks) {
+    if (picked.length === 0) {
+      picked.push(b);
+      total += b.length;
+      continue;
+    }
+    if (total + b.length + 2 <= bodyBudget) {
+      picked.push(b);
+      total += b.length + 2;
+    } else {
+      break;
+    }
+  }
+  return picked;
+}
+
 /**
- * بناء منشور خبر كروي يحمل المتن الكامل للخبر مكتوباً داخل رسائل القناة نفسها!
- * - ممنوع تماماً وضع «المصدر» أو «اقرأ التفاصيل» أو أي روابط لمواقع خارجية (RT، كووورة، سكاي...).
- * - يُرسل مع صورة الخبر إن وُجدت: كابشن قصير (العنوان وبداية المتن ≤950 حرفاً مرئياً) يتبعه بقية المتن كاملاً في رسائل نصية متسلسلة.
- * - وإن لم توجد صورة أو فشل إرسالها: يُرسل المتن الأول في text ثم بقية المتن في textExtras بلا أي تكرار أو سقوط لفقرات.
- * - disablePreview = true دائماً حتى لا تظهر بطاقة معاينة لأي رابط.
+ * بناء منشور خبر كروي خفيف ومريح للمتابعة داخل القناة بلا روابط مقالات خارجية.
+ * - الأخبار القصيرة تبقى كاملة كما هي، والأخبار الطويلة تُختصر باختيار الفقرات الأولى كاملة (حتى ~1650 حرفاً للمتن)
+ *   بحيث تفهم الفكرة كاملة بالحقائق والأرقام دون إطالة مُحبطة ولا قصّ جملة نصف قصّ.
+ * - ممنوع وضع «المصدر» أو روابط خارجية، وdisablePreview = true دائماً.
+ * - مسار الصورة: كابشن ≤935 حرفاً مرئياً (بلا تكرار الفقرات في المتابعة)، وتبعه رسالة نصية متابعة واحدة خفيفة كحد أقصى.
+ * - مسار النص بلا صورة: رسالة واحدة تجمع العنوان والمقتطف المختار (بلا رسائل متتالية طويلة).
  */
 export function composeNewsPost(item) {
   const headerLine = NEWS_HEADER_LABELS[item.bucket] || "⚽ أخبار الكرة العالمية";
   const titlePlain = String(item.title || "").replace(/\s+/g, " ").trim();
   const introPlainHtml = `${headerLine}\n\n<b>${escapeHtml(truncateClean(titlePlain, 200))}</b>`;
 
-  let paragraphs = Array.isArray(item.bodyParagraphs)
-    ? item.bodyParagraphs
-        .map((s) => String(s || "").replace(/https?:\/\/\S+/gi, "").replace(/\s+/g, " ").trim())
-        .filter((s) => s.length >= 20)
-    : [];
+  const paragraphs = [];
+  if (Array.isArray(item.bodyParagraphs)) {
+    for (const raw of item.bodyParagraphs) {
+      const p = String(raw || "").replace(/https?:\/\/\S+/gi, "").replace(/\s+/g, " ").trim();
+      if (p.length >= 20) paragraphs.push(p);
+    }
+  }
 
   // احتياط فقط لمنشورات تجريبية بلا متن صفحة
   if (paragraphs.length === 0) {
@@ -782,34 +864,28 @@ export function composeNewsPost(item) {
       .replace(/https?:\/\/\S+/gi, "")
       .replace(/المصدر\s*:[^\n.]*/g, "")
       .trim();
-    if (s) paragraphs = [s];
+    if (s) paragraphs.push(s);
   }
 
-  // 1) مسار الصورة: كابشن ≤940 حرفاً مرئياً ثم الفقرات المتبقية بالكامل
+  const blocks = buildShortNewsBlocks(paragraphs, NEWS_CHANNEL_BODY_BUDGET);
+
+  // 1) مسار الصورة: كابشن مضغوط ≤935 حرفاً مرئياً + المقتطف الباقي في رسالة متابعة واحدة كحد أقصى (بلا تكرار)
   let capText = introPlainHtml;
   let capUsed = 0;
-  for (const p of paragraphs) {
-    const cand = `${capText}\n\n${escapeHtml(p)}`;
-    if (stripHtmlToPlain(cand).length <= 940) {
+  for (const b of blocks) {
+    const cand = `${capText}\n\n${escapeHtml(b)}`;
+    if (stripHtmlToPlain(cand).length <= NEWS_CHANNEL_CAPTION_PLAIN_MAX) {
       capText = cand;
       capUsed++;
     } else {
       break;
     }
   }
-  let photoExtrasPlain = capUsed > 0 ? paragraphs.slice(capUsed) : paragraphs;
-  if (capUsed === 0 && paragraphs[0]) {
-    const firstPlain = paragraphs[0].slice(0, 780);
-    const end = Math.max(firstPlain.lastIndexOf("."), firstPlain.lastIndexOf("؟"), firstPlain.lastIndexOf("!"));
-    const leadPart = (end > 150 ? firstPlain.slice(0, end + 1) : firstPlain).trim();
-    capText = `${introPlainHtml}\n\n${escapeHtml(leadPart)}`;
-    // نُرسل الفقرة الأولى كاملة في أول رسالة متابعة حتى لا تضيع بقية تفاصيلها
-    photoExtrasPlain = paragraphs;
-  }
-  const photoExtras = packParagraphsPlain("", photoExtrasPlain, 3600);
+  const photoExtrasPlain = blocks.slice(capUsed);
+  const photoExtras = packParagraphsPlain("", photoExtrasPlain, 1950).slice(0, 1);
 
-  // 2) مسار النص فقط: العنوان + أول الفقرات ثم بقية الفقرات بترتيبها الصحيح
-  const textChain = packParagraphsPlain(introPlainHtml, paragraphs, 3600);
+  // 2) مسار النص فقط: رسالة واحدة مضغوطة تحمل العنوان وأهم الفقرات كاملة بلا أي تكرار
+  const textChain = packParagraphsPlain(introPlainHtml, blocks, 2150, 2150);
 
   return {
     caption: capText,
@@ -944,6 +1020,60 @@ export async function telegramApi(method, payload, options = {}) {
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.ok) return { ok: true, data: data.result, status: res.status };
+    const desc = sanitizeErrorMessage(data.description || res.statusText, token);
+    return { ok: false, status: res.status, description: desc };
+  } catch (err) {
+    const msg = sanitizeErrorMessage(err instanceof Error ? err.message : String(err), token);
+    return { ok: false, status: 0, description: msg };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * يرفع ملف فيديو MP4 كفيديو أصلي داخل قناة تيليجرام عبر sendVideo Multipart (FormData) ليُشاهد داخل القناة نفسها بمشغّل تيليجرام.
+ * ملاحظة تقنية مهمة: لا نرسل حقل video كرابط URL خارجي لأن تيليجرام يرفض ملفات >20MB المسحوبة بالرابط (مقاطع الأهداف ~45MB)!
+ * ولا نضبط ترويسة Content-Type يدوياً مع FormData ليضع fetch حدود multipart تلقائياً بشكل صحيح.
+ */
+export async function sendVideoMultipart(opts = {}, options = {}) {
+  if (options.dryRun || opts.dryRun) {
+    return { ok: true, method: "sendVideo", messageId: null, messagesSent: 0 };
+  }
+  const token = (options.token || process.env.TELEGRAM_BOT_TOKEN || "").trim();
+  if (!token) {
+    return { ok: false, status: 0, description: "TELEGRAM_BOT_TOKEN غير موجود في متغيرات البيئة." };
+  }
+  const targetChat = (opts.chatId || options.chatId || process.env.TELEGRAM_CHAT_ID || DEFAULT_CHAT_ID).trim();
+  const bytes = opts.video || opts.buffer;
+  if (!bytes || !bytes.length) {
+    return { ok: false, status: 0, description: "ملف الفيديو فارغ." };
+  }
+
+  const ac = new AbortController();
+  const timeoutMs = options.timeoutMs || 90000;
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const fd = new FormData();
+    fd.append("chat_id", targetChat);
+    fd.append("supports_streaming", "true");
+    const dur = Number(opts.duration || 0);
+    if (Number.isFinite(dur) && dur >= 1) fd.append("duration", String(Math.round(dur)));
+    const cap = String(opts.caption || "").trim();
+    if (cap) {
+      fd.append("caption", stripHtmlToPlain(cap).length <= 1020 ? cap : cap.slice(0, 950));
+      fd.append("parse_mode", "HTML");
+    }
+    fd.append("video", new Blob([bytes], { type: "video/mp4" }), String(opts.filename || "video.mp4"));
+
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendVideo`, {
+      method: "POST",
+      body: fd,
+      signal: ac.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) {
+      return { ok: true, method: "sendVideo", data: data.result, messageId: data.result?.message_id || null, messagesSent: 1, status: res.status };
+    }
     const desc = sanitizeErrorMessage(data.description || res.statusText, token);
     return { ok: false, status: res.status, description: desc };
   } catch (err) {

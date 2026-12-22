@@ -63,6 +63,8 @@ import {
   composeFullTimeText,
 } from "./lib/match-live.mjs";
 
+import { runVideoCoverage, VIDEO_MEMORY_DAYS } from "./lib/video-posts.mjs";
+
 /* ───────────── الإعدادات العامة القابلة للتعديل بسهولة ───────────── */
 
 // مصادر كرة قدم عربية متخصصة ومجرّبة حياً (كووورة، سكاي نيوز رياضة، RT الرياضة، فرانس24) + مصدران جزائريان مفلتران بصرامة للكرة فقط.
@@ -103,6 +105,10 @@ export function defaultState() {
     quotes: {},
     articleSentAt: {},
     tipSentAt: {},
+    sentVideos: {},
+    lastGoalVideoAt: 0,
+    lastExclusiveVideoAt: 0,
+    lastVideoKind: "",
     lastArticleCategory: "",
     lastRunAt: null,
   };
@@ -123,6 +129,10 @@ export function loadState(filePath) {
       quotes: raw.quotes && typeof raw.quotes === "object" ? raw.quotes : {},
       articleSentAt: raw.articleSentAt && typeof raw.articleSentAt === "object" ? raw.articleSentAt : {},
       tipSentAt: raw.tipSentAt && typeof raw.tipSentAt === "object" ? raw.tipSentAt : {},
+      sentVideos: raw.sentVideos && typeof raw.sentVideos === "object" ? raw.sentVideos : {},
+      lastGoalVideoAt: Number(raw.lastGoalVideoAt || 0) || 0,
+      lastExclusiveVideoAt: Number(raw.lastExclusiveVideoAt || 0) || 0,
+      lastVideoKind: typeof raw.lastVideoKind === "string" ? raw.lastVideoKind : "",
       lastArticleCategory: typeof raw.lastArticleCategory === "string" ? raw.lastArticleCategory : "",
       lastRunAt: raw.lastRunAt || null,
     };
@@ -157,6 +167,11 @@ export function pruneState(state, nowMs) {
   }
   for (const [k, ts] of Object.entries(state.quotes || {})) {
     if (!Number.isFinite(Number(ts)) || Number(ts) < nowMs - QUOTE_MEMORY_MS) delete state.quotes[k];
+  }
+  if (!state.sentVideos || typeof state.sentVideos !== "object") state.sentVideos = {};
+  const videoCutoff = nowMs - VIDEO_MEMORY_DAYS * DAY_MS;
+  for (const [k, ts] of Object.entries(state.sentVideos)) {
+    if (!Number.isFinite(Number(ts)) || Number(ts) < videoCutoff) delete state.sentVideos[k];
   }
 
   const cleanMap = (obj) => {
@@ -196,6 +211,10 @@ export function mergeStates(a, b) {
       quotes: raw.quotes && typeof raw.quotes === "object" ? raw.quotes : {},
       articleSentAt: raw.articleSentAt && typeof raw.articleSentAt === "object" ? raw.articleSentAt : {},
       tipSentAt: raw.tipSentAt && typeof raw.tipSentAt === "object" ? raw.tipSentAt : {},
+      sentVideos: raw.sentVideos && typeof raw.sentVideos === "object" ? raw.sentVideos : {},
+      lastGoalVideoAt: Number(raw.lastGoalVideoAt || 0) || 0,
+      lastExclusiveVideoAt: Number(raw.lastExclusiveVideoAt || 0) || 0,
+      lastVideoKind: typeof raw.lastVideoKind === "string" ? raw.lastVideoKind : "",
       lastArticleCategory: typeof raw.lastArticleCategory === "string" ? raw.lastArticleCategory : "",
       lastRunAt: raw.lastRunAt || null,
     };
@@ -221,6 +240,9 @@ export function mergeStates(a, b) {
   out.quotes = mergeTsMap(sa.quotes, sb.quotes);
   out.articleSentAt = mergeTsMap(sa.articleSentAt, sb.articleSentAt);
   out.tipSentAt = mergeTsMap(sa.tipSentAt, sb.tipSentAt);
+  out.sentVideos = mergeTsMap(sa.sentVideos, sb.sentVideos);
+  out.lastGoalVideoAt = Math.max(Number(sa.lastGoalVideoAt || 0), Number(sb.lastGoalVideoAt || 0));
+  out.lastExclusiveVideoAt = Math.max(Number(sa.lastExclusiveVideoAt || 0), Number(sb.lastExclusiveVideoAt || 0));
 
   const titlesMap = new Map();
   for (const e of [...sa.sentNewsTitles, ...sb.sentNewsTitles]) {
@@ -254,6 +276,10 @@ export function mergeStates(a, b) {
     tb >= ta
       ? sb.lastArticleCategory || sa.lastArticleCategory
       : sa.lastArticleCategory || sb.lastArticleCategory;
+  out.lastVideoKind =
+    tb >= ta
+      ? sb.lastVideoKind || sa.lastVideoKind
+      : sa.lastVideoKind || sb.lastVideoKind;
   return out;
 }
 
@@ -934,6 +960,8 @@ export async function runMatchCoverage(ctx) {
   }
 
   out.count = out.items.length;
+  out.matches = allMatches;
+  out.summaries = summaries;
   return out;
 }
 
@@ -1057,6 +1085,7 @@ export async function runAutopost(options = {}) {
     espnFixtures: options.espnFixtures,
     fetchEspnJson: options.fetchEspnJson,
     matchLeagues: options.matchLeagues,
+    videoOptions: options.videoOptions,
     rssItemsProvided: Array.isArray(options.rssItems),
     quotePool: [],
     tips: options.tips ?? loadTips(),
@@ -1076,6 +1105,9 @@ export async function runAutopost(options = {}) {
       blockedReason: matchResult.blockedReason,
       count: matchResult.items.length,
       newsCount: 0,
+      videosCount: 0,
+      goalVideosCount: 0,
+      exclusiveVideosCount: 0,
       lineupsCount: matchResult.lineupsCount || 0,
       liveCount: matchResult.liveCount || 0,
       statementsCount: 0,
@@ -1090,12 +1122,33 @@ export async function runAutopost(options = {}) {
     return res || { ok: true, type: "none" };
   }
 
+  // فيديوهات الأهداف بعد تسجيلها والفيديوهات الكروية الحصرية المتنوعة (MP4 أصلي داخل القناة بمشغّل تيليجرام).
+  // تعمل تلقائياً في الجولات الحية (مثل تغطية المباريات)، وفي الاختبارات تعمل فقط عند تمرير enableVideos أو videoOptions أو تغيّب rssItems كمصفوفة.
+  const videosEnabled =
+    options.skipVideos !== true &&
+    (options.enableVideos === true ||
+      Boolean(options.videoOptions) ||
+      (!Array.isArray(options.rssItems) && (mode === "auto" || mode === "news")));
+
+  let videoResult = { ok: true, items: [], count: 0, goalVideosCount: 0, exclusiveVideosCount: 0 };
+  if (videosEnabled) {
+    try {
+      videoResult = await runVideoCoverage({
+        ...ctx,
+        availableMatches: matchResult.matches || [],
+        availableSummaries: matchResult.summaries || new Map(),
+      });
+    } catch (err) {
+      console.log(`تنبيه فيديوهات القناة (لا يوقف نشر الأخبار): ${String(err?.message || err).slice(0, 120)}`);
+    }
+  }
+
   if (!ctx.rssItems) {
     ctx.rssItems = await fetchAllRssItems();
   }
 
   const newsRes = await runFullBodyNews(ctx);
-  const combinedItems = [...(matchResult.items || []), ...(newsRes.items || [])];
+  const combinedItems = [...(matchResult.items || []), ...(videoResult.items || []), ...(newsRes.items || [])];
 
   // تصريحات اللاعبين والمدربين الحقيقية من المتون المجلوبة (حتى تصريح واحد مميز في الجولة بلا تكرار ولا روابط خارجية)
   const publishedStatements = [];
@@ -1131,6 +1184,9 @@ export async function runAutopost(options = {}) {
     type: newsPublishedCount ? "news" : (allItems.length ? "live" : "none"),
     count: allItems.length,
     newsCount: newsPublishedCount,
+    videosCount: videoResult.goalVideosCount + videoResult.exclusiveVideosCount || videoResult.items.length || 0,
+    goalVideosCount: videoResult.goalVideosCount || 0,
+    exclusiveVideosCount: videoResult.exclusiveVideosCount || 0,
     lineupsCount: matchResult.lineupsCount || 0,
     liveCount: matchResult.liveCount || 0,
     statementsCount: publishedStatements.length,
@@ -1154,6 +1210,7 @@ function parseCliArgs(argv) {
     else if (arg.startsWith("--max-news=")) out.maxNews = Number(arg.slice(11)) || undefined;
     else if (arg === "--max-news") out.maxNews = Number(argv[++i]) || undefined;
     else if (arg === "--no-statements") out.includeStatements = false;
+    else if (arg === "--skip-videos") out.skipVideos = true;
   }
   return out;
 }
@@ -1163,6 +1220,7 @@ const invokedDirectly =
 
 const SUMMARY_TYPE_NAMES = {
   news: "أخبار الكرة العالمية كاملة داخل القناة",
+  video: "فيديوهات الأهداف ومقاطع كروية أصلية داخل القناة",
   live: "التشكيلات وأحداث المباريات المباشرة",
   statement: "تصريحات اللاعبين والمدربين",
   tip: "تطوير مهارات اللاعب",
