@@ -767,6 +767,39 @@ await test("تصريحات اللاعبين من المقالات تُنشر د�
   }
 });
 
+await test("--no-statements (includeStatements=false) ينشر متن الخبر الكامل كما هو دون إرسال اقتباس مفرد مكرر", async () => {
+  const itemWithQuote = {
+    guid: "q-no-st",
+    title: "مبابي يشيد بجماهير ريال مدريد ويؤكد طموح الفريق في دوري الأبطال",
+    link: "https://www.kooora.com/news/mbappe-no-statements-test",
+    canonicalLink: "https://www.kooora.com/news/mbappe-no-statements-test",
+    summary: "تصريحات نجم الكرة العالمية",
+    timestamp: NOW - 1800 * 1000,
+    bucket: "world-football",
+    priority: 140,
+    scope: "world",
+    bodyParagraphs: KOOORA_PARAS.slice(0, 6),
+  };
+  const texts = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    if (url.toString().includes("sendMessage")) texts.push(String(body.text || ""));
+    return mockResp(200, { ok: true, result: { message_id: texts.length + 700 } });
+  };
+  try {
+    const stateFile = path.join(tmpRoot, "no-statements-state.json");
+    const r = await runAutopost({ mode: "news", maxNews: 1, includeStatements: false, newsGapMs: 0, nowMs: NOW, stateFile, rssItems: [itemWithQuote] });
+    assert.equal(r.newsCount, 1, "الخبر الكامل نُشر");
+    assert.equal(r.statementsCount, 0, "لم يُرسل بلوك التصريح المنفرد المكرر");
+    assert.ok(texts.length > 0, "أُرسلت رسائل المتن الكامل");
+    assert.ok(texts.join("\n").includes("نحن نلعب كفريق واحد متكامل"), "التصريح موجود حرفياً داخل متن الخبر الكامل!");
+    assert.ok(!texts.some((t) => t.includes("🎙️ تصريحات اللاعبين والمدربين")), "لا توجد رسالة اقتباس منفردة ناقصة السياق");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
 await test("الأخبار الجزائرية الحقيقية تبقى مقبولة بتوازن بعد الأخبار العالمية ولا تتصدر الدفعة", async () => {
   const fixtureDir = path.join(tmpRoot, "fixtures-local-order");
   fs.mkdirSync(fixtureDir, { recursive: true });
