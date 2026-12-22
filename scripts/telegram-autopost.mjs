@@ -66,6 +66,7 @@ import {
 import { runVideoCoverage, VIDEO_MEMORY_DAYS } from "./lib/video-posts.mjs";
 import { runOfficialLiveCoverage } from "./lib/official-live.mjs";
 import { runGrowthCoverage, POLL_MEMORY_MS } from "./lib/growth.mjs";
+import { runSponsoredAds, AD_MEMORY_MS } from "./lib/monetization.mjs";
 
 /* ───────────── الإعدادات العامة القابلة للتعديل بسهولة ───────────── */
 
@@ -112,6 +113,7 @@ export function defaultState() {
     officialLiveChecks: {},
     growthPolls: {},
     growthWelcomeSentAt: 0,
+    publishedAds: {},
     lastGoalVideoAt: 0,
     lastExclusiveVideoAt: 0,
     lastVideoKind: "",
@@ -140,6 +142,7 @@ export function loadState(filePath) {
       officialLiveChecks: raw.officialLiveChecks && typeof raw.officialLiveChecks === "object" ? raw.officialLiveChecks : {},
       growthPolls: raw.growthPolls && typeof raw.growthPolls === "object" ? raw.growthPolls : {},
       growthWelcomeSentAt: Number(raw.growthWelcomeSentAt || 0) || 0,
+      publishedAds: raw.publishedAds && typeof raw.publishedAds === "object" ? raw.publishedAds : {},
       lastGoalVideoAt: Number(raw.lastGoalVideoAt || 0) || 0,
       lastExclusiveVideoAt: Number(raw.lastExclusiveVideoAt || 0) || 0,
       lastVideoKind: typeof raw.lastVideoKind === "string" ? raw.lastVideoKind : "",
@@ -204,6 +207,14 @@ export function pruneState(state, nowMs) {
     }
   }
   state.growthWelcomeSentAt = Number(state.growthWelcomeSentAt || 0) || 0;
+  // ذاكرة الإعلانات الممولة المدفوعة تُحفظ سنة كاملة (لا يُنشر نفس الإعلان المعتمد مرتين أبداً)
+  if (!state.publishedAds || typeof state.publishedAds !== "object") state.publishedAds = {};
+  else {
+    const adCutoff = nowMs - AD_MEMORY_MS;
+    for (const [k, ts] of Object.entries(state.publishedAds)) {
+      if (!Number.isFinite(Number(ts)) || Number(ts) < adCutoff) delete state.publishedAds[k];
+    }
+  }
 
   const cleanMap = (obj) => {
     const out = {};
@@ -247,6 +258,7 @@ export function mergeStates(a, b) {
       officialLiveChecks: raw.officialLiveChecks && typeof raw.officialLiveChecks === "object" ? raw.officialLiveChecks : {},
       growthPolls: raw.growthPolls && typeof raw.growthPolls === "object" ? raw.growthPolls : {},
       growthWelcomeSentAt: Number(raw.growthWelcomeSentAt || 0) || 0,
+      publishedAds: raw.publishedAds && typeof raw.publishedAds === "object" ? raw.publishedAds : {},
       lastGoalVideoAt: Number(raw.lastGoalVideoAt || 0) || 0,
       lastExclusiveVideoAt: Number(raw.lastExclusiveVideoAt || 0) || 0,
       lastVideoKind: typeof raw.lastVideoKind === "string" ? raw.lastVideoKind : "",
@@ -280,6 +292,7 @@ export function mergeStates(a, b) {
   out.officialLiveChecks = mergeTsMap(sa.officialLiveChecks, sb.officialLiveChecks);
   out.growthPolls = mergeTsMap(sa.growthPolls, sb.growthPolls);
   out.growthWelcomeSentAt = Math.max(Number(sa.growthWelcomeSentAt || 0), Number(sb.growthWelcomeSentAt || 0));
+  out.publishedAds = mergeTsMap(sa.publishedAds, sb.publishedAds);
   out.lastGoalVideoAt = Math.max(Number(sa.lastGoalVideoAt || 0), Number(sb.lastGoalVideoAt || 0));
   out.lastExclusiveVideoAt = Math.max(Number(sa.lastExclusiveVideoAt || 0), Number(sb.lastExclusiveVideoAt || 0));
 
@@ -1106,7 +1119,7 @@ export async function runAutopost(options = {}) {
   );
   const maxNews = Number.isFinite(maxNewsRaw) ? Math.max(1, Math.min(15, maxNewsRaw)) : DEFAULT_MANUAL_NEWS_PER_RUN;
 
-  const isManualOnly = Boolean(forceSlug) || mode === "tip" || mode === "article";
+  const isManualOnly = Boolean(forceSlug) || mode === "tip" || mode === "article" || mode === "ad";
   const isNewsFlow = !isManualOnly && (mode === "auto" || mode === "news" || mode === "matches" || mode === "live");
 
   // متى تعمل تغطية التشكيلات والمباريات الحية؟
@@ -1170,6 +1183,33 @@ export async function runAutopost(options = {}) {
   }
 
   if (!isNewsFlow) {
+    if (mode === "ad") {
+      // تشغيل يدوي صريح لنشر إعلان مدفوع معتمد (أو معاينته مع --dry-run) — مستقل تماماً عن منشورات الأخبار وعدادها.
+      const adRes = await runSponsoredAds(
+        { state, nowMs, chatId, dryRun, persist },
+        {
+          manual: true,
+          adId: options.adId || "",
+          ads: options.ads,
+          adsFile: options.adsFile,
+          apiFn: options.adApiFn,
+        }
+      );
+      const first = adRes.items[0];
+      return {
+        ok: adRes.ok !== false,
+        error: adRes.ok === false && adRes.notes?.length ? adRes.notes.join(" | ") : undefined,
+        type: adRes.count ? "ad" : "none",
+        count: adRes.count || 0,
+        newsCount: 0,
+        sponsoredAdCount: adRes.count || 0,
+        notes: adRes.notes || [],
+        title: first?.title || "",
+        previewText: first?.previewText || "",
+        items: adRes.items || [],
+        newsItems: [],
+      };
+    }
     const res = await attemptType(forceSlug ? "article" : mode, ctx);
     return res || { ok: true, type: "none" };
   }
@@ -1236,6 +1276,33 @@ export async function runAutopost(options = {}) {
     }
   }
 
+  // الإعلانات والرعايات المدفوعة المتفق عليها فقط (content/channel-ads.json): منشور مستقل موسوم «إعلان ممول»، بلا إعلانات مراهنات أو قرصنة.
+  // تُنشر فقط إعلانات approved:true في يوم publishAt نفسه وبين 09:00 و23:00 بتوقيت الجزائر (بحد أقصى إعلان ممول واحد في اليوم وبفاصل 10 ساعات)، برسائل مستقلة تمسّ قالب الأخبار صفراً.
+  const adsEnabled =
+    options.skipAds !== true &&
+    !isManualOnly &&
+    (options.enableAds === true ||
+      (!Array.isArray(options.rssItems) && (mode === "auto" || mode === "news")));
+
+  let adResult = { ok: true, items: [], count: 0, notes: [] };
+  if (adsEnabled) {
+    try {
+      const ao = options.adOptions && typeof options.adOptions === "object" ? options.adOptions : {};
+      adResult = await runSponsoredAds(
+        { state, nowMs, chatId, dryRun, persist },
+        {
+          ...ao,
+          ads: options.ads !== undefined ? options.ads : ao.ads,
+          adsFile: options.adsFile !== undefined ? options.adsFile : ao.adsFile,
+          apiFn: options.adApiFn || ao.apiFn,
+        }
+      );
+    } catch (err) {
+      console.log(`تنبيه خدمة الإعلانات الممولة (لا يوقف نشر الأخبار إطلاقاً): ${String(err?.message || err).slice(0, 120)}`);
+      adResult = { ok: true, items: [], count: 0, notes: [] };
+    }
+  }
+
   let videoResult = { ok: true, items: [], count: 0, goalVideosCount: 0, exclusiveVideosCount: 0 };
   if (videosEnabled) {
     try {
@@ -1254,7 +1321,7 @@ export async function runAutopost(options = {}) {
   }
 
   const newsRes = await runFullBodyNews(ctx);
-  const combinedItems = [...(growthResult.items || []), ...(officialLiveResult.items || []), ...(matchResult.items || []), ...(videoResult.items || []), ...(newsRes.items || [])];
+  const combinedItems = [...(growthResult.items || []), ...(officialLiveResult.items || []), ...(matchResult.items || []), ...(videoResult.items || []), ...(newsRes.items || []), ...(adResult.items || [])];
 
   // تصريحات اللاعبين والمدربين الحقيقية من المتون المجلوبة (حتى تصريح واحد مميز في الجولة بلا تكرار ولا روابط خارجية)
   const publishedStatements = [];
@@ -1299,6 +1366,7 @@ export async function runAutopost(options = {}) {
     officialLiveItems: officialLiveResult.items || [],
     growthWelcomeCount: growthResult.welcomeCount || 0,
     growthPollCount: growthResult.pollCount || 0,
+    sponsoredAdCount: adResult.count || 0,
     statementsCount: publishedStatements.length,
     items: allItems,
     newsItems: newsRes.items || [],
@@ -1321,6 +1389,8 @@ function parseCliArgs(argv) {
     else if (arg === "--max-news") out.maxNews = Number(argv[++i]) || undefined;
     else if (arg === "--no-statements") out.includeStatements = false;
     else if (arg === "--skip-videos") out.skipVideos = true;
+    else if (arg.startsWith("--ad=")) { out.adId = arg.slice(5); out.mode = "ad"; }
+    else if (arg === "--ad") { out.adId = argv[++i] || ""; out.mode = "ad"; }
   }
   return out;
 }
@@ -1335,6 +1405,7 @@ const SUMMARY_TYPE_NAMES = {
   statement: "تصريحات اللاعبين والمدربين",
   tip: "تطوير مهارات اللاعب",
   article: "مقال من موقع المدرج",
+  ad: "إعلان ممول متفق عليه",
 };
 
 function reportRunToGithub(res, dryRun) {
