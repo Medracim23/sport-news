@@ -100,7 +100,7 @@ jobs:
           ARGS=()
           if [ "$EVENT_NAME" = "schedule" ]; then
             # في الجدولة الدائمة (كل 10 دقائق) ننشر حتى 4 أخبار كاملة المتن + التشكيلات وأحداث المباريات الحية
-            ARGS+=(--mode=auto --max-news=4)
+            ARGS+=(--mode=auto --max-news=4 --no-statements)
           else
             ARGS+=(--mode="$MODE_INPUT")
             if [ "$MODE_INPUT" != "tip" ] && [ "$MODE_INPUT" != "article" ] && [ -z "$ARTICLE_INPUT" ]; then

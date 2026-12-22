@@ -129,7 +129,7 @@ jobs:
             git fetch --quiet --depth=1 origin main && git reset --hard FETCH_HEAD >/dev/null || true
 
             # النشر الفعلي بالوضع التلقائي المعتاد (أخبار كاملة ≤12 ساعة بلا روابط ولا بطاقة كاتب + تشكيلات رسمية + أحداث وتصريحات)
-            timeout --kill-after=15s 480s node scripts/telegram-autopost.mjs --mode=auto --max-news=4
+            timeout --kill-after=15s 480s node scripts/telegram-autopost.mjs --mode=auto --max-news=4 --no-statements
             RC=$?
             if [ "$RC" -ne 0 ]; then
               echo "::warning::الجولة رقم $(( i + 1 )) أعادت رمز خروج $RC — يتم حفظ الذاكرة والاستمرار بالنبضات التالية تلقائياً."

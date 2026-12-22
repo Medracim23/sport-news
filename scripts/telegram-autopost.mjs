@@ -1153,6 +1153,7 @@ function parseCliArgs(argv) {
     else if (arg === "--article") out.articleSlug = argv[++i] || "";
     else if (arg.startsWith("--max-news=")) out.maxNews = Number(arg.slice(11)) || undefined;
     else if (arg === "--max-news") out.maxNews = Number(argv[++i]) || undefined;
+    else if (arg === "--no-statements") out.includeStatements = false;
   }
   return out;
 }
