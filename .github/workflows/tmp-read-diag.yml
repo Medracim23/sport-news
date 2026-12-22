@@ -1,0 +1,51 @@
+name: tmp-read-diag-commit
+on:
+  push:
+    branches:
+      - arena/68c52dd3-sport-news
+    paths:
+      - ".github/workflows/tmp-read-diag.yml"
+permissions:
+  contents: write
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: arena/68c52dd3-sport-news
+      - name: Read exact UTC datetime and sender of messages 220-239
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import urllib.request, json, re, html
+          lines = []
+          try:
+              u = f"https://api.telegram.org/bot{__import__('os').environ['TG_TOKEN']}/getMe"
+              r = json.loads(urllib.request.urlopen(u, timeout=20).read().decode())
+              lines.append("bot identity: username=@%s first_name=%s" % (r.get("result",{}).get("username"), r.get("result",{}).get("first_name")))
+          except Exception as e:
+              lines.append("getMe error: " + str(e)[:150])
+          req = urllib.request.Request("https://t.me/s/SportNews2300?before=240", headers={"User-Agent": "Mozilla/5.0"})
+          raw = urllib.request.urlopen(req, timeout=25).read().decode("utf-8", "ignore")
+          blocks = re.split(r'data-post="SportNews2300/', raw)[1:]
+          for b in blocks:
+              mid = b.split('"')[0]
+              if not mid.isdigit() or int(mid) < 215:
+                  continue
+              t = re.search(r'<time[^>]*datetime="([^"]+)"', b)
+              txt = re.search(r'class="tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>', b, re.S)
+              clean = re.sub(r"<[^>]+>", " ", txt.group(1)) if txt else "(photo/no text)"
+              clean = html.unescape(re.sub(r"\s+", " ", clean)).strip()[:170]
+              fa = re.search(r'tgme_widget_message_from_author[^>]*>(.*?)</', b, re.S)
+              lines.append(f"{mid} | utc={t.group(1) if t else '?'} | sig={(fa.group(1).strip() if fa else '-')} | text={clean}")
+          open("diag-report.txt", "w", encoding="utf-8").write("\n".join(lines) + "\n")
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git pull --rebase origin arena/68c52dd3-sport-news || true
+          git add diag-report.txt
+          git commit -m "chore: temp diag report [skip ci]" || true
+          git push origin HEAD:refs/heads/arena/68c52dd3-sport-news
