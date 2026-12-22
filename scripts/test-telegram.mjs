@@ -545,7 +545,7 @@ await test("استخراج المتن الحقيقي: كووورة نظيفة، 
   assert.ok(!rtJoined.includes("t.co") && !rtJoined.includes("http"), "تجاهل التغريدات والروابط الخارجية");
 });
 
-await test("composeNewsPost المختصر: الأخبار القصيرة كاملة، والطويلة تُختصر بميزانية مريحة بلا تكرار ولا قصّ جمل ولا روابط", () => {
+await test("composeNewsPost المختصر: الأخبار القصيرة كاملة، والطويلة تُختصر لأهم الحقائق في رسالة واحدة فقط بلا حشو ولا متابعة", () => {
   const longItem = {
     title: "ثنائية رائعة.. ريال مدريد يسحق سوسيداد برباعية ويقترب من اللقب",
     link: "https://www.kooora.com/news/real-madrid-sociedad-123456",
@@ -555,30 +555,26 @@ await test("composeNewsPost المختصر: الأخبار القصيرة كام
     bodyParagraphs: KOOORA_PARAS.concat(Array.from({ length: 35 }, (_, i) => `فقرة إضافية طويلة رقم ${i + 50} لتجاوز حد الكابشن والرسالة الواحدة وإجبار المتسلسلة على العمل بكفاءة عالية وترتيب صحيح لكل فقرة دون قص.`)),
   };
   const p = composeNewsPost(longItem);
-  assert.equal(p.disablePreview, true);
+  assert.equal(p.disablePreview, true, "معاينة الروابط معطلة دائماً");
+  assert.equal(p.imageUrl, longItem.imageUrl, "صورة الخبر الحقيقية محفوظة لتظهر مع الكابشن");
 
   const capPlain = stripHtmlToPlain(p.caption);
-  const exPlain = p.photoExtras.map(stripHtmlToPlain).join("\n\n");
-  assert.ok(capPlain.length <= 950, `الكابشن مضغوط <=950 حرفاً (الفعلي ${capPlain.length})`);
-  assert.ok(p.photoExtras.length <= 1, "رسالة متابعة واحدة قصيرة كحد أقصى في مسار الصورة (لا سلاسل طويلة!)");
-  assert.ok(exPlain.length <= 1950, "رسالة المتابعة القصيرة ضمن الحد");
-  assert.ok(capPlain.length + exPlain.length <= 2150, "مجموع النص المرئي للخبر الطويل أصبح خفيفاً ومريحاً للمتابع (~2 آلاف حرف بدل 10 آلاف)");
+  assert.equal(p.photoExtras.length, 0, "لا توجد رسائل متابعة إطلاقاً في مسار الصورة (الكابشن يحمل الخلاصة كاملة!)");
+  assert.equal(p.textExtras.length, 0, "لا توجد رسائل متابعة إطلاقاً في مسار النص!");
+  assert.equal((p.extraTexts || []).length, 0, "لا رسائل إضافية خفية للمتابعة");
+  assert.ok(capPlain.length <= 940, `الكابشن يحمل كامل التلخيص ومريح جداً <=940 حرفاً (الفعلي ${capPlain.length})`);
 
-  const presentIdx = [];
-  longItem.bodyParagraphs.forEach((para, idx) => {
-    const inCap = capPlain.includes(para);
-    const inEx = exPlain.includes(para);
-    assert.ok(!(inCap && inEx), `الفقرة ${idx} غير مكررة بين الكابشن ورسالة المتابعة!`);
-    if (inCap || inEx) presentIdx.push(idx);
-  });
-  assert.ok(presentIdx.length >= 8 && presentIdx.length < longItem.bodyParagraphs.length, `اختار مقدمة المتن المهمة (${presentIdx.length} فقرات من أصل ${longItem.bodyParagraphs.length}) دون تفريغه`);
-  assert.deepEqual(presentIdx, Array.from({ length: presentIdx.length }, (_, i) => i), "الفقرات المختارة هي فقرات البداية بترتيبها الحقيقي دون قفز عشوائي");
+  let fullParasIncluded = 0;
+  for (const para of longItem.bodyParagraphs) {
+    if (capPlain.includes(para)) fullParasIncluded++;
+  }
+  assert.ok(fullParasIncluded >= 1 && fullParasIncluded <= 4, `اختار أهم الحقائق بدل نسخ مقدمة المتن (${fullParasIncluded} جمل/فقرات فقط من أصل ${longItem.bodyParagraphs.length})`);
 
   const noImg = composeNewsPost({ ...longItem, imageUrl: "" });
   assert.equal(noImg.disablePreview, true);
   assert.equal(noImg.imageUrl, "");
-  assert.ok(stripHtmlToPlain(noImg.text).length <= 2200, "مسار النص بلا صورة يحمل الخبر المختصر كله في رسالة واحدة مضغوطة");
-  assert.equal(noImg.textExtras.length, 0, "لا رسائل متتالية طويلة في مسار النص بلا صورة!");
+  assert.equal(stripHtmlToPlain(noImg.text), capPlain, "بدون صورة يصل الخلاصة نفسها في رسالة نصية واحدة تامة");
+  assert.ok(stripHtmlToPlain(noImg.text).length <= 940, "رسالة النص البديلة أيضاً خفيفة ومريحة (≤940 حرفاً بدل ~1500–1800 سابقاً)");
 
   const checkClean = (s) => {
     assert.ok(!s.includes("<a "), "لا توجد وسوم روابط <a> إطلاقاً");
@@ -590,23 +586,112 @@ await test("composeNewsPost المختصر: الأخبار القصيرة كام
   };
   [p.caption, p.text, ...p.photoExtras, ...p.textExtras].forEach(checkClean);
 
-  // الأخبار القصيرة لا تُحذف منها فقرات — تبقى كما هي كاملة!
+  // الأخبار القصيرة جداً لا تُحذف منها فقرات — تبقى كاملة كما اتفقنا سابقاً!
   const shortParas = SKY_PARAS.slice(0, 4);
   const sp = composeNewsPost({ title: "أستون فيلا يتغلب على تشيلسي", bucket: "world-football", bodyParagraphs: shortParas });
-  const spAll = [stripHtmlToPlain(sp.text)].join("\n");
+  const spAll = stripHtmlToPlain(sp.text);
   for (const para of shortParas) assert.ok(spAll.includes(para), "الخبر القصير يحمل كل فقراته كاملة حرفياً");
   assert.equal(sp.textExtras.length, 0);
+  assert.equal(sp.photoExtras.length, 0);
 });
 
-await test("تقصير الفقرات العملاقة يكون عند نهايات الجمل فقط (لا قصّ نصف جملة ولا فقدان الحقائق)", () => {
-  const sentences = Array.from({ length: 14 }, (_, i) => `هذه جملة مكتملة تحمل رقم الحقيقة ${i + 1} عن أداء الفريق في اللقاء بشكل واضح ودقيق للغاية ليطمئن المتابع.`);
+await test("استخلاص المفيد من مثال خبر الاتحاد الحرفي المرسل من المستخدم: يخرج القرار والموعد والترتيب وتحذير الرومي بلا حشو وفي رسالة واحدة", () => {
+  const userExampleParas = [
+    "قرر الألماني ينز فيسينج، مدرب فريق الاتحاد، منح لاعبيه إجازة لمدة خمسة أيام، عقب التعادل المثير أمام الشباب بنتيجة 4-4، في المباراة المؤجلة من الجولة التاسعة من دوري روشن السعودي.",
+    "ويأتي قرار فيسينج في إطار منح اللاعبين فترة راحة قصيرة بعد مواجهة قوية ومفتوحة، شهدت تقلبات كبيرة في النتيجة، وظهر خلالها الفريقان بقوة هجومية واضحة، مقابل هشاشة دفاعية لافتة لدى الطرفين.",
+    'ووفقا لصحيفة " الرياضية " السعودية، تعود تدريبات الاتحاد يوم 27 ديسمبر الجاري، على ملعب النادي في جدة، استعدادا لمواجهة التعاون ضمن الجولة الأخيرة من الدور الأول، على ملعب مدينة الأمير عبد الله الفيصل في جدة.',
+    "ويحتل الاتحاد المركز الخامس في ترتيب دوري روشن السعودي برصيد 33 نقطة، مبتعدا بفارق عشر نقاط عن الهلال المتصدر، وهو ما يضع الفريق أمام ضغط كبير في الجولات المقبلة، إذا أراد الحفاظ على حظوظه في المنافسة على اللقب.",
+    "من جانبه، وصف عبد الرحمن الرومي، قائد الشباب السابق والدولي المعتزل، مواجهة الكلاسيكو بين فريقه ومضيفه الاتحاد بأنها واحدة من أجمل المباريات التي شهدها دوري المحترفين السعودي خلال المواسم الأخيرة، نظرا للإثارة الكبيرة وعدد الأهداف المسجلة.",
+    'وقال الرومي في تصريحات لـ" الرياضية ": "الجميع استمتع بواحدة من أجمل مواجهات دوري روشن، وأدرك أن الشباب كان الأحق بالفوز بنسبة كبيرة، بعد أن ظل متقدما في النتيجة أكثر من مرة، وأظهر إصرارا أكبر على تحقيق الانتصار".',
+    "وأضاف قائد الشباب السابق أن الاتحاد لا يبدو قادرا على المنافسة على لقب الدوري بالمستوى الذي ظهر به في هذه المباراة، مشيرا إلى أن الفريق يحتاج إلى معالجة أخطائه الدفاعية، ورفع مستوى الثبات خلال \n\n \n\nالمباريات الكبرى.",
+    "أضف Kooora كمصدر مفضل على جوجل للاطلاع على المزيد من تقاريرنا",
+  ];
+  const originalBodyChars = userExampleParas.slice(0, 7).join(" ").length;
+  const withImg = composeNewsPost({
+    title: "تعادل مجنون يهز الاتحاد.. إجازة خمسة أيام وتحذير صريح من الرومي",
+    bucket: "world-football",
+    imageUrl: "https://images.example.com/ittihad.jpg",
+    bodyParagraphs: userExampleParas,
+  });
+
+  // 1) منشور واحد فقط بلا متابعة لا مع الصورة ولا بدونها
+  assert.equal(withImg.photoExtras.length, 0, "لا رسائل متابعة بعد صورة الاتحاد");
+  assert.equal(withImg.textExtras.length, 0, "لا رسائل متابعة نصية لخبر الاتحاد");
+  const capPlain = stripHtmlToPlain(withImg.caption);
+  const textPlain = stripHtmlToPlain(withImg.text);
+  assert.equal(textPlain, capPlain, "الكابشن والنص البديل يحملان نفس الملخص القصير الواحد");
+  assert.ok(capPlain.length <= 840, `الخلاصة كاملة بترويستها وعنوانها <=840 حرفاً بدل ~1500 حرفاً (الفعلي ${capPlain.length})`);
+  const bodyOnly = stripHtmlToPlain(withImg.text.split("</b>")[1] || "").trim();
+  assert.ok(bodyOnly.length < originalBodyChars * 0.5, `متن الخلاصة أقل من نصف المتن الأصلي حرفياً (من ${originalBodyChars} حرف متن إلى ${bodyOnly.length} حرف متن فقط)`);
+  assert.ok(!capPlain.includes("http") && !capPlain.includes("<a "), "لا روابط ولا وسوم روابط");
+
+  // 2) المعلومات المفيدة محفوظة من الخبر
+  for (const must of ["خمسة أيام", "فيسينج", "4-4", "27 ديسمبر", "التعاون", "33", "الهلال", "الرومي"]) {
+    assert.ok(capPlain.includes(must), `المعلومة المفيدة «${must}» موجودة في الخلاصة`);
+  }
+  assert.ok(capPlain.includes("أخطائه الدفاعية") || capPlain.includes("الأحق بالفوز"), "رأي/تحذير الرومي الجوهري محفوظ");
+
+  // 3) الحشو والتكرار والروتوش غير موجودة إطلاقاً
+  for (const fluff of [
+    "في إطار منح اللاعبين فترة راحة",
+    "تقلبات كبيرة في النتيجة",
+    "هشاشة دفاعية لافتة",
+    "واحدة من أجمل",
+    "نظرا للإثارة الكبيرة",
+    "صحيفة",
+    "المصدر",
+    "أضف",
+    "كووورة",
+    "ضغط كبير في الجولات المقبلة",
+  ]) {
+    assert.ok(!capPlain.includes(fluff), `الحشو/التكرار «${fluff}» استُبعد من الخلاصة`);
+  }
+
+  // 4) لا تشظي للجمل بين السطور
+  assert.ok(!/\n\s*\n\s*المباريات الكبرى/.test(textPlain), "عبارة «المباريات الكبرى» لم تنفصل عن «خلال» في سطر منفصل");
+  if (textPlain.includes("المباريات الكبرى")) assert.ok(textPlain.includes("خلال المباريات الكبرى."), "عبارة الثبات خلال المباريات الكبرى كاملة ومتصلة ومنتهية بنقطة");
+  for (const seg of textPlain.split(/\n+/).map((x) => x.trim()).filter((x) => x.includes("،"))) {
+    assert.ok(/[.!؟"»]$/.test(seg), `الفقرة الخبرية منتهية بعلامة جملة تامة: «${seg.slice(-40)}»`);
+  }
+
+  // 5) لا تختلق أي رقم جديد غير وارد في المتن الأصلي
+  const origNums = new Set((userExampleParas.join(" ").match(/\d+/g) || []));
+  const outNums = textPlain.match(/\d+/g) || [];
+  for (const n of outNums) assert.ok(origNums.has(n), `الرقم ${n} وارد حرفياً في المتن الأصلي ولم يُختلق`);
+
+  // نفس الضبط عند تمرير النص كفقرة عملاقة واحدة (حالة النسخ من الشاشة)
+  const oneBlob = userExampleParas.slice(0, 7).join(" ");
+  const blobPost = composeNewsPost({ title: "تعادل مجنون يهز الاتحاد.. إجازة خمسة أيام وتحذير صريح من الرومي", bucket: "world-football", bodyParagraphs: [oneBlob] });
+  assert.equal(blobPost.photoExtras.length, 0);
+  assert.ok(stripHtmlToPlain(blobPost.text).length <= 860);
+});
+
+await test("تلخيص الفقرة العملاقة بجمل مختلفة يكون عند نهايات الجمل فقط (لا قصّ نصف جملة ولا تكرار لنفس الفكرة)", () => {
+  const sentences = [
+    "قرر المدرب الأرجنتيني ريستوا لاعبي الفريق الأول من الضغط الكبير ومنحهم يومين من الراحة في نهاية هذا الأسبوع.",
+    "فاز الفريق اللندني على ضيفه بنتيجة 3-1 في مباراة قمة الجولة الحادية عشرة من الدوري الإنجليزي الممتاز على ملعبه الخاص.",
+    "سجل المهاجم البرازيلي هدفين متتاليين في الدقيقة 12 وفي الدقيقة 54 ليرفع رصيده الشخصي إلى 14 هدفاً هذا الموسم.",
+    "أعلن النادي عن غياب صانع الألعاب الأساسي لمدة أربعة أسابيع بسبب إصابة عضلية تعرض لها خلال مران يوم الأمس.",
+    "تعود التدريبات الجماعية إلى الملعب الفرعي يوم الجمعة القادم استعداداً لمواجهة المتصدر في ديربي العاصمة الساخن.",
+    "يحتل الفريق المركز الثاني في جدول الترتيب العام برصيد 24 نقطة وبفارق 3 نقاط فقط عن المتصدر المتسابق على الصدارة.",
+    "كشف مدرب حراس المرمى عن تعاقد إدارة النادي مع حارس أجنبي جديد بقيمة 18 مليون يورو قادماً من الدوري الفرنسي.",
+    "شدد قائد الفريق المعتزل على ضرورة تصحيح التمركز الدفاعي سريعاً لأن الأخطاء الفردية أهدأت حظوظ المنافسة على اللقب.",
+    "ألغى حكم الفيديو هدفاً ثالثاً للفريق المضيف بداعي التسلل بعد مراجعة دقيقة استمرت لأربع دقائق كاملة على أرض الملعب.",
+    "أكمل الضيوف ربع الساعة الأخير من اللقاء بعشرة لاعبين بعد حصول مدافعهم على بطاقة حمراء مباشرة بسبب التدخل العنيف.",
+  ];
   const giantPara = sentences.join(" ");
   const p = composeNewsPost({ title: "تقرير مطوّل عن المباراة الكبيرة بين الفريقين", bodyParagraphs: [giantPara, "فقرة ختامية قصيرة إضافية تشرح الخلفية."], imageUrl: "https://images.example.com/a.jpg" });
-  const plainAll = [stripHtmlToPlain(p.caption), ...p.photoExtras.map(stripHtmlToPlain)].join("\n");
+  const plainAll = [stripHtmlToPlain(p.caption)].join("\n");
+  assert.equal(p.photoExtras.length, 0, "الفقرات العملاقة تُلخص في كابشن واحد بلا متابعة");
+  let shownCount = 0;
   for (const sent of sentences) {
-    const token = `رقم الحقيقة ${sent.match(/رقم الحقيقة (\d+)/)[1]} `;
-    if (plainAll.includes(token)) assert.ok(plainAll.includes(sent), `الجملة التي ظهرت ظهرت كاملة حتى نقطتها الأخيرة ولم تُقصّ من وسطها: ${sent}`);
+    const token = sent.slice(0, 18);
+    if (plainAll.includes(token)) {
+      shownCount++;
+      assert.ok(plainAll.includes(sent), `الجملة التي ظهرت ظهرت كاملة حتى نقطتها الأخيرة ولم تُقصّ من وسطها: ${sent}`);
+    }
   }
+  assert.ok(shownCount >= 2, `اختار عدة جمل حقائق كاملة من الفقرة العملاقة (${shownCount})`);
 });
 
 await test("تصريحات اللاعبين الحقيقية فقط: تقبل الجمل الطويلة بين «» أو \" مع فعل القول وتطرد الألقاب القصيرة", () => {
@@ -685,6 +770,7 @@ await test("محاكاة fetch كاملة (أخبار RSS + صفحات HTML + Te
   };
 
   const calls = [];
+  const deliveredCalls = []; // الرسائل التي أرجعت لها تيليجرام ok:true فعلياً (بخلاف محاولة sendPhoto الفاشلة 400)
   let nextMsgId = 1000;
   const origFetch = globalThis.fetch;
   const origToken = process.env.TELEGRAM_BOT_TOKEN;
@@ -702,6 +788,7 @@ await test("محاكاة fetch كاملة (أخبار RSS + صفحات HTML + Te
       if (method === "sendPhoto" && String(body.photo || "").includes("villa-chelsea")) {
         return mockResp(400, { ok: false, description: "Bad Request: failed to get HTTP URL content" });
       }
+      deliveredCalls.push({ method, body });
       return mockResp(200, { ok: true, result: { message_id: nextMsgId++ } });
     }
     if (pages[u]) return mockResp(200, pages[u]);
@@ -750,9 +837,20 @@ await test("محاكاة fetch كاملة (أخبار RSS + صفحات HTML + Te
 
     // نتحقق أن متن خبر ريال مدريد كُتب فعلاً داخل رسائل تيليجرام (بما فيها الفقرات الأخيرة وليس مجرد العنوان أو الملخص)!
     const allSentText = calls.map((c) => stripHtmlToPlain(c.body.caption ?? c.body.text ?? "")).join("\n");
-    assert.ok(allSentText.includes(KOOORA_PARAS[0]) && allSentText.includes(KOOORA_PARAS[5]), "فقرات بداية وحقائق خبر ريال مدريد مكتوبة داخل القناة (بتقصير مريح للطويل ولا روابط مصدر)");
-    assert.ok(allSentText.includes(SKY_PARAS[5]), "آخر فقرة من خبر سكاي مكتوبة داخل القناة!");
+    assert.ok(allSentText.includes(KOOORA_PARAS[0]) && allSentText.includes("نحن نلعب كفريق واحد متكامل"), "المفيد الحقيقي من متن خبر ريال مدريد (البداية وحقيقة تصريح مبابي) مكتوب داخل القناة بلا فقرات حشو");
+    assert.ok(allSentText.includes("أحرز فريق أستون فيلا") && allSentText.includes("ثنائية نظيفة"), "حقيقة فوز أستون فيلا بثنائية نظيفة من متن سكاي وصلت للقناة");
+    assert.ok(!allSentText.includes(SKY_PARAS[5]), "فقرة الحضور الجماهيري الحشوية في آخر خبر سكاي استُبعدت لصالح الحقائق الكروية!");
     assert.ok(allSentText.includes("الطرد") || allSentText.includes("العشرة لاعبين") || allSentText.includes("عشرة لاعبين"), "تفاصيل خبر RT الحقيقية من المقال مكتوبة داخل القناة!");
+
+    // تحقق منشور واحد لكل خبر بلا متابعة على الرسائل المُسلّمة فعلياً (حتى خبر سكاي الذي فشلت صورته نُشر بنص واحد):
+    const allMsgPayloads = deliveredCalls
+      .filter((c) => c.method === "sendPhoto" || c.method === "sendMessage")
+      .map((c) => ({ method: c.method, plain: stripHtmlToPlain(c.body.caption !== undefined ? c.body.caption : c.body.text || "") }));
+    const newsPayloads = allMsgPayloads.filter((x) => !x.plain.includes("🎙️ تصريحات اللاعبين والمدربين"));
+    assert.equal(newsPayloads.length, 3, `الأخبار الثلاثة سُلّمت في 3 رسائل فقط (رسالة واحدة لكل خبر بلا أي متابعة)، الفعلي=${newsPayloads.length}: ${JSON.stringify(newsPayloads.map(n => n.plain.length))}`);
+    for (const np of newsPayloads) {
+      assert.ok(np.plain.length <= 940, `كل رسالة خبر منفردة قصيرة ومريحة ≤940 حرفاً (الفعلي ${np.plain.length})`);
+    }
 
     // ذاكرة التكرار: جولة ثانية فوراً لا تُرسل الأخبار نفسها!
     const beforeCount = calls.length;
@@ -2197,4 +2295,4 @@ await test("نافذة الليغا الحقلية (~42 ساعة بعد مبار
 });
 
 fs.rmSync(tmpRoot, { recursive: true, force: true });
-console.log(`\n🎉 جميع الاختبارات (${passed}) نجحت بنجاح! أخبار القناة مختصرة ومريحة (القصيرة كاملة والطويلة ~1.6 آلاف حرف بفقرات تامة)، وتشكيلات وأحداث بلا تكرار، وفيديوهات أهداف ومقاطع كروية أصلية MP4 داخل القناة.`);
+console.log(`\n🎉 جميع الاختبارات (${passed}) نجحت بنجاح! أخبار القناة تُنشر مختصرة ومريحة في منشور واحد (القصيرة كاملة والطويلة ~450–700 حرف حقائق فقط بلا حشو ولا متابعة)، وتشكيلات وأحداث بلا تكرار، وفيديوهات أهداف ومقاطع كروية أصلية MP4 داخل القناة.`);

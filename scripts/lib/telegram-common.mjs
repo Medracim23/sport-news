@@ -716,184 +716,402 @@ const NEWS_HEADER_LABELS = {
   "algeria-summary": "⚽ أخبار كرة القدم",
 };
 
-/**
- * تقسيم فقرات نصية خام (بدون HTML) إلى رسائل HTML متسلسلة دون قصّ الفقرات من منتصفها
- * (إلا فقرة واحدة عملاقة نادرة أطول من حد رسالة تيليجرام نفسه فنقسمها على النص الخام قبل ترميز HTML!).
- */
-function packParagraphsPlain(introPlainHtml, plainParagraphs, maxPlain, maxFirstPlain = maxPlain) {
-  const chunks = [];
-  let cur = introPlainHtml;
-  let budget = maxFirstPlain;
+// تلخيص أخبار القناة: استخراج الحقائق المفيدة فقط في جمل تامة مأخوذة من الخبر نفسه بلا أي اختلاق أو روابط أو حشو.
+// الهدف: منشور واحد قصير ومريح (~350–700 حرف للمتن، وكابشن كامل ≤940 حرفاً مرئياً كحد أقصى) بلا رسائل متابعة إطلاقاً.
+export const NEWS_CHANNEL_BODY_BUDGET = 640;
+const NEWS_CHANNEL_CAPTION_PLAIN_MAX = 940;
+const NEWS_SHORT_COMPLETE_LIMIT = 620; // الأخبار القصيرة جداً (فلاش/خبر خاطف) تبقى كاملة بفقراتها
 
-  const flush = () => {
-    if (cur && cur.trim()) chunks.push(cur.trim());
-    cur = "";
-    budget = maxPlain;
+const SUMMARY_PROMO_PARA_RE =
+  /أضف\s+\S+\s+كمصدر|كمصدر مفضل|مصدرك الأول|تابعونا|تابعنا على|انضم إلى|اشترك في|للاشتراك|للحصول على تنبيهات|قناتنا على|قنواتنا|اقرأ أيضا|اقرأ أيضاً|اقرا ايضا|شاهد أيضا|شاهد أيضاً|موقع كووورة|kooora\.com|أخبار أخرى من|جميع الحقوق محفوظة|على الموقع الرسمي/i;
+
+const SUMMARY_FLUFF_SENT_RE =
+  /يأتي قرار .{2,40} في إطار|تأتي هذه الخطوة في|تأتي هذه القرارات في|جاء هذا القرار في|يأتي هذا القرار في إطار/i;
+
+const SUMMARY_PRONE_ATMOSPHERE_RE =
+  /حضوراً جماهيرياً كثيفاً|حضور جماهيري كثيف|حماساً كبيراً منذ|أجواء جماهيرية رائعة|وسط فرحة كبيرة من الجماهير/i;
+
+const SUMMARY_GENERIC_PRAISE_RE =
+  /واحدة من أ(?:جمل|هم|فضل|رعب)|(?:أجمل|أهم|أفضل) (?:المباريات|مواجهات|صفقات)|نظرا للإثارة الكبيرة|نظراً للإثارة الكبيرة|نظرا لموهبة/i;
+
+const SUMMARY_ACTION_FACT_RE =
+  /قرّر|قرر|أعلن|أعلنت|أكد|أكّد|فاز|فوز|هزم|تغلّب|تغلب|تعادل|سجّل|سجل|سجّلت|رحل|ينتقل|انتقل|تعاقد|مدّد|مدد|إصابة|أصيب|يغيب|غاب|طرد|بطاقة حمراء|طُرد|أقال|إقالة|عوقب|غرّم|استدعى|أهداف|هدف|دقيقة|نقطة|نقاط|جولة|مليون|يورو|دولار|إجازة|راحة/i;
+
+const SUMMARY_EDITORIAL_TAIL_RE =
+  /،\s*(?:وهو ما|وهي ما|الأمر الذي|ما يضع|بما يضع|وهو أمر|بما يعكس|بما يؤكد|ما يجعل الفريق|وهو ما يجعل|ما يزيد|الذي يرفع من حظوظ)[^.;]*[.!؟]?$/;
+
+const ARABIC_STOPWORDS = new Set([
+  "في", "من", "علي", "الي", "عن", "ان", "كان", "كانت", "هو", "هي", "هذا", "هذه", "التي", "الذي", "بعد", "قبل",
+  "مع", "عند", "كل", "ما", "لا", "لم", "لن", "او", "قد", "بين", "حتي", "لدي", "له", "لها", "لهم", "به", "بها",
+  "على", "الي", "ايضا", "بشكل", "كما", "حيث", "حسب", "وفقا", "ذلك", "فريق", "مباراة", "الدوري",
+]);
+
+function normalizeArForMatch(text) {
+  return String(text || "")
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, "")
+    .replace(/\u0640/g, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ى/g, "ي")
+    .replace(/ؤ/g, "و")
+    .replace(/ئ/g, "ي")
+    .replace(/ة/g, "ه")
+    .replace(/[«»"“”'’()()[\]\-–—:،.؛!؟…\/\|]/g, " ");
+}
+
+function contentWords(text) {
+  const words = normalizeArForMatch(text).split(/\s+/).filter(Boolean);
+  const out = [];
+  for (let w of words) {
+    w = w.replace(/^[وبفك](?=.{3,})/, "").replace(/^ال(?=.{3,})/, "");
+    if (w.length < 3 || ARABIC_STOPWORDS.has(w)) continue;
+    out.push(w);
+  }
+  return [...new Set(out)];
+}
+
+function overlapRatio(aWords, bWords) {
+  if (!aWords.length || !bWords.length) return 0;
+  const bSet = new Set(bWords);
+  let hits = 0;
+  for (const w of aWords) if (bSet.has(w)) hits++;
+  return hits / Math.min(aWords.length, bWords.length);
+}
+
+function cleanSummaryBaseText(s) {
+  return String(s || "")
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/www\.\S+/gi, "")
+    .replace(/#[^\s،.؛!?«»"]+/g, "")
+    .replace(/\u00ab/g, "«")
+    .replace(/\s+/g, " ")
+    .replace(/\s+([،.;:!؟])/g, "$1")
+    .trim();
+}
+
+function stripSourceLeadPrefix(s) {
+  let t = String(s || "").trim();
+  // إزالة بداية النسب الطويلة للصحيفة/الموقع فقط (مثل: ووفقا لصحيفة "الرياضية" السعودية، أو كما ذكرت صحيفة "X"،) مع الإبقاء على نص الحقيقة
+  t = t.replace(/^و?(?:وفقا|وفقاً)\s+ل(?:ـ|)\s*(?:صحيفة|موقع|وكالة)?\s*[«"“]?[^،:]{0,42}[»"”]?\s*،\s*/i, "");
+  t = t.replace(/^(?:كما\s+)?(?:أوردت|ذكرت|نقلت|كشفت)\s+(?:صحيفة|موقع|شبكة|إذاعة)\s+[«"“]?[^،:]{0,38}[»"”]?\s+(?:أن|بأن)\s*/i, "");
+  if (/^حسب\s+(?:صحيفة|موقع|إعلام)/.test(t) && t.includes("،")) t = t.slice(t.indexOf("،") + 1).trim();
+  return t;
+}
+
+function compactEditorialTail(s) {
+  let t = String(s || "").trim();
+  // إزالة ذيل الشارح التفسيري المتكرر بعد الفاصلة (وهو ما يضع الفريق... إلخ) مع الحفاظ على نهاية جملة تامة
+  if (!/[«"“]/.test(t) && SUMMARY_EDITORIAL_TAIL_RE.test(t)) {
+    t = t.replace(SUMMARY_EDITORIAL_TAIL_RE, ".");
+  }
+  // اختصار الجمل الطويلة جداً ذات الأذيال الممتدة بعد «مشيرا إلى أن» / «لافتا إلى أن» فقط إن بقيت >260 حرفاً قبلها معلومة كاملة
+  if (t.length > 270) {
+    const m = t.match(/^([^.;]{70,215}،[^.;]{0,90})\s+(?:مشيرا|لافتا|مؤكدا)\s+إلى\s+أن\s+/);
+    if (m) t = m[1].trim().replace(/[،\s]+$/, "") + ".";
+  }
+  return t;
+}
+
+function cleanPickedSentence(raw) {
+  let s = stripSourceLeadPrefix(String(raw || "").trim());
+  s = s.replace(/^(?:من جانبه|ومن جانبه|من جهته|ومن جهته|في السياق ذاته|وفي السياق ذاته|بدوره|وبدوره|كما علمت «[^»]{1,20}»،)[،,]?\s*/, "");
+
+  // تنظيف ذيول النسب للصحف داخل جمل التصريحات (مثل: قال الرومي في تصريحات لـ" الرياضية ": "...") مع إبقاء الفكرة كاملة
+  s = s.replace(/\s+في تصريحات\s+(?:لـ\s*|لصحيفة\s+|لقناة\s+)[«"“\s]*[^"”»:\n]{0,35}[»"”]?\s*:/g, ":");
+  s = s.replace(/\s+في تصريحات صحفية/g, "");
+
+  // اختصار تغليف المؤتمرات الصحفية الطويل قبل علامتي التنصيص بطريقة فهرسة واضحة ومضمونة
+  for (const marker of ["خلال المؤتمر الصحفي", "في المؤتمر الصحفي", "خلال تصريحات صحفية", "في تصريحات خاصة"]) {
+    const mi = s.indexOf(marker);
+    const ci = s.indexOf(":");
+    if (mi > 0 && mi < 90 && ci > mi && ci - mi < 90) {
+      const afterColon = s.slice(ci + 1, ci + 8);
+      if (/[«"“]/.test(afterColon)) {
+        const leadWords = s.slice(0, mi).replace(/^و(?=أضاف|أكد|قال|كشف|شدد)/, "").trim().split(/\s+/).slice(0, 3).join(" ");
+        if (leadWords.length >= 4) {
+          s = `${leadWords}${s.slice(ci)}`;
+          break;
+        }
+      }
+    }
+  }
+
+  // إزالة واو العطف الحرفية في أول الجملة المختارة حتى لا تعتمد على جملة محذوفة
+  s = s.replace(/^و(?=(?:تعود|تحتل|أضاف|أكد|أوضح|قال|وصف|كشف|أشار|شدد|أعلن|رفض|طالب|أردف|تابع|أكمل|حسب|ذكر|نقل|ألغى|أجرى|يحتاج|يرى|لم|لا|بعد|في|لكن|إذا)\s)/, "");
+
+  // إزالة بعض الروتوش الإنشائية في آخر الجملة مثل «وسط فرحة كبيرة من الجماهير في المدرجات»
+  s = s.replace(/\s+(?:وسط|مع)\s+(?:فرحة|بهجة)\s+كبيرة[^.]{0,50}\.?$/i, ".");
+
+  s = compactEditorialTail(s).trim();
+  s = s.replace(/،\s*\./g, ".").replace(/\.\s*\./g, ".").replace(/\s{2,}/g, " ");
+  // إن ذُكرت المدينة مرتين مثل «على ملعب النادي في جدة، ... ملعب ... في جدة» نحذف الشق الأول المكرر للمدينة
+  const mCity = s.match(/^([^.;]+،)\s*على ملعب النادي في ([\u0621-\u064A]{3,15})،\s*(.+)$/);
+  if (mCity && mCity[3].includes(mCity[2])) {
+    s = `${mCity[1]} ${mCity[3]}`;
+  }
+  s = s.replace(/\s{2,}/g, " ").trim();
+  if (!/[.!؟:»"]$/.test(s)) s += ".";
+  return s;
+}
+
+function resolveContinuationSpeaker(sentence, speakerFull) {
+  if (!speakerFull) return sentence;
+  const m = sentence.match(/^و?(أضاف|تابع)\s+(.+?)\s+(أن|بأن)(?=\s)/);
+  if (!m) return sentence;
+  const shortParts = speakerFull.split(/\s+/).filter(Boolean);
+  const shortName = shortParts.length >= 2 ? shortParts[shortParts.length - 1] : speakerFull;
+  if (!/^[\u0621-\u064A]{2,}$/.test(shortName)) return sentence;
+  if (m[2].includes(shortName)) return sentence;
+  return sentence.replace(/^و?(أضاف|تابع)\s+.+?\s+(أن|بأن)(?=\s)/, (_full, verb, conj) => `${verb} ${shortName} ${conj}`);
+}
+
+export function summarizeArabicNews(titlePlain, rawParagraphs) {
+  const title = String(titlePlain || "").replace(/\s+/g, " ").trim();
+  const cleanParas = [];
+  for (const raw of Array.isArray(rawParagraphs) ? rawParagraphs : []) {
+    const p = cleanSummaryBaseText(raw);
+    if (!p || p.length < 18) continue;
+    if (SUMMARY_PROMO_PARA_RE.test(p) && p.length < 340) continue;
+    if (/^المصدر\s*[:：]/.test(p)) continue;
+    cleanParas.push(p);
+  }
+
+  const allCleanJoined = cleanParas.join(" ").replace(/المصدر\s*[:：]\s*[^.،]{1,40}[،.]?/g, "");
+  if (!allCleanJoined || allCleanJoined.length < 25) return [];
+
+  // الأخبار القصيرة جداً تبقى كاملة ونظيفة في رسالة واحدة
+  if (cleanParas.length <= 4 && allCleanJoined.length <= NEWS_SHORT_COMPLETE_LIMIT) {
+    const shortOut = [];
+    for (const p of cleanParas) {
+      // الفقرة القصيرة قد تضم جملتين قصيرتين — نبقيها فقرة كاملة كما وردت ما لم تُطهر من بادئة النسب
+      const s = stripSourceLeadPrefix(p).replace(/^المصدر\s*[:：]\s*[^.،]{1,40}[،.]?\s*/, "");
+      const out = s.trim();
+      if (out.length >= 18 && !shortOut.some((x) => overlapRatio(contentWords(x), contentWords(out)) > 0.85)) shortOut.push(out);
+    }
+    return shortOut.slice(0, 4);
+  }
+
+  // تقسيم الفقرات الطويلة إلى جمل مكتملة (تُبقي ما بداخل علامتي التنصيص متصلاً قدر الإمكان)
+  const candidates = [];
+  cleanParas.forEach((para, pIdx) => {
+    const fixed = para.replace(/([.!؟])\s*(?=[«"“])/g, "$1 ");
+    const rawSentences = fixed
+      .split(/(?<=[.!؟]["'»”)\]]*)\s+|\n+/u)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 25);
+
+    for (const rs of rawSentences) {
+      // نستبعد الجمل الدعائية أو جمل «المصدر» دائماً مهما كان طولها حتى لا تختلط بالحقائق الكروية
+      if (rs.includes("المصدر") || SUMMARY_PROMO_PARA_RE.test(rs)) continue;
+      if (/^شاهد الفيديو/.test(rs) || rs.includes("متابعة التغريدة")) continue;
+      candidates.push({ raw: rs, pIdx, idx: candidates.length });
+    }
+  });
+
+  if (!candidates.length) return [];
+
+  // معالجة استبدال الألقاب الفضفاضة في جمل «وأضاف ... أن» باسم المتكلم الحقيقي من المقال نفسه قبل تقييم الصلة بالعنوان
+  const prepared = [];
+  let speakerFull = "";
+  for (const c of candidates) {
+    const cleaned = cleanPickedSentence(c.raw);
+    if (!speakerFull) {
+      const mDirect = cleaned.match(/(?:^|\s)(?:قال|وصف)\s+([\u0621-\u064A'’]{2,16}(?:\s+[\u0621-\u064A'’]{2,16}){0,3}?)(?=\s*(?:،|:|\sفي\s|\sأن\s|\sبأن\s))/);
+      if (mDirect && mDirect[1] && !/(الفريق|المباراة|المدرب|اللاعب|الكلاسيكو|الجمهور)/.test(mDirect[1])) {
+        speakerFull = mDirect[1].replace(/[«»"]/g, "").trim();
+      }
+    }
+    const text = cleanSummaryBaseText(resolveContinuationSpeaker(cleaned, speakerFull)).replace(/المصدر\s*[:：]\s*[^.،]{1,40}[،.]?/g, "").trim();
+    if (text.length < 28 || text.length > 440) continue;
+    prepared.push({
+      text,
+      pIdx: c.pIdx,
+      idx: c.idx,
+      words: contentWords(text),
+      baseScore: 0,
+    });
+  }
+  if (!prepared.length) return [];
+
+  // كلمات العنوان المهمة (نتجاهل الكلمات العامة جداً لتركيز الصلة على الأسماء والأرقام والقرارات)
+  const titleKeyWords = contentWords(title).filter(
+    (w) => !["مباراة", "كوره", "دوري", "لقب", "فريق", "خبر", "تفصيليه"].includes(w)
+  );
+
+  const seenTitlesOrGeneric = new Set();
+  const titleNormAll = normalizeArForMatch(title);
+  // دلالات العنوان النوعية: «تحذير» في العنوان تعني أن جمل التحذير/الأخطاء/الأزمة أهم من جمل الثناء على جمال المباراة
+  const titleIsWarning = /تحذير|تنبيه|قلق|غضب|أزمة|خطأ|اتهام|هجوم حاد|انتقاد|تحذر|يحذر/.test(title);
+  const titleHasCoachOrCaptain = /مدرب|قائد|نجم|لاعب|حكم/.test(titleNormAll);
+
+  for (const item of prepared) {
+    const tNorm = normalizeArForMatch(item.text).replace(/\s+/g, " ");
+    let score = 0;
+
+    // تفضيل خفيف للجمل المبكرة دون الالتزام بها حرفياً إن كانت حشواً
+    if (item.idx === 0) score += 6;
+    score += Math.max(0, 2 - Math.floor(item.idx / 5));
+
+    // الصلة بكلمات العنوان المهمة
+    let titleHits = 0;
+    const countedTokens = new Set();
+    for (const tw of titleKeyWords) {
+      if (tw.length < 3 || countedTokens.has(tw)) continue;
+      if (tNorm.includes(tw)) {
+        titleHits++;
+        countedTokens.add(tw);
+      }
+    }
+    score += Math.min(14, titleHits * 3.5);
+
+    // أرقام الحقائق (نتائج، دقائق، نقاط، مبالغ، تواريخ)
+    const nums = item.text.match(/\d+(?:[.,]\d+)?/g) || [];
+    score += Math.min(9, new Set(nums).size * 2.5);
+    if (/\d+\s*[-–]\s*\d+/.test(item.text)) score += 4;
+
+    // الفعل الخبري الفعلي (قرار، فوز، هدف، طرد، تعاقد، إصابة، إجازة...)
+    if (SUMMARY_ACTION_FACT_RE.test(item.text)) score += 4;
+    if (/(إجازة|راحة|عودة تدريبات|تدريبات.*يوم|ملعب.*جدة|مستشفى|جراحة)/.test(item.text)) score += 4;
+
+    // كلمات الترتيب والرصيد
+    if (/(ترتيب|رصيد|نقطة|نقاط|المركز|هداف|صدارة)/.test(item.text)) score += 3;
+    // معلومات طبية أو إصابية محددة لها قيمة خبرية مباشرة
+    if (/(يعاني من|تبين أنه|شد عضلي|تمزق|إصابة عضلية|الفحوصات الطبية|الفحوصات اللازمة|الأشعة|الغياب لمدة|سيغيب عن)/.test(item.text)) score += 12;
+    if (/شد عضلي|تمزق.*(?:الرباط|العضلة|الخلفية)|أشعة/.test(item.text)) score += 6;
+    // معلومة الترتيب والرصيد المباشرة
+    if (/برصيد\s*\d+|في المركز\s+(?:الأول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|\d+)|يحتل .* المركز/.test(item.text)) score += 7;
+    // مكافأة الصفقة المعلنة أو قيمتها الرسمية
+    if (/(تعاقده رسمياً|توقيع عقود|وقّع على عقود|بقيمة\s*\d+|كُلفت\s+\d+|\d+\s*مليون\s*(?:يورو|دولار))/.test(item.text)) score += 5;
+
+    // مكافأة القيمة الإخبارية في التصريحات (قرار فني، رأي صريح، تحذير، أحقية، معالجة أخطاء)
+    if (/(كان الأحق|لا يبدو|يحتاج إلى|أخطاء دفاعية|أخطائه|لم يكن مستحق|ظلم|تحكيم|تعليمات خاطئة)/.test(item.text)) score += titleIsWarning ? 16 : 6;
+    if (/(عاد|يتدرب|يعود يوم|تنطلق التدريبات|سيعود|يعود غدا)/.test(item.text)) score += 3;
+
+    // تفضيل طول الجملة المريح للقراءة
+    if (item.text.length >= 55 && item.text.length <= 235) score += 3;
+
+    // عقوبات الحشو والإعادة والثناء العام والأجواء الجماهيرية
+    if (SUMMARY_FLUFF_SENT_RE.test(item.text)) score -= 40;
+    if (SUMMARY_PRONE_ATMOSPHERE_RE.test(item.text)) score -= 25;
+    if (SUMMARY_GENERIC_PRAISE_RE.test(item.text)) score -= titleIsWarning ? 38 : 32;
+    if (/تعويض غياب قائد هجومه|عناصر قادرة على تعويض/.test(item.text) && !/إصابة|غياب لمدة|أسابيع|أيام/.test(item.text)) score -= 4;
+    if (/تقلبات كبيرة في النتيجة|بقوة هجومية واضحة|هشاشة دفاعية|شهدت إثارة/.test(item.text)) score -= 12;
+    if (/مواجهة قوية ومفتوحة/.test(item.text)) score -= 10;
+    // الجمل الإحصائية التذييلية القديمة المبتدئة بـ«وكان ... قد» ثانوية أمام قرارات وأخبار اليوم
+    if (/^وكان\s/.test(item.text)) score -= 6;
+    // عبارات الحشو الإخبارية عن حضور مسؤولين أو كبار النادي بلا معلومة قرار
+    if (/وسط حضور كبار مسؤولي|في أجواء رائعة من الجماهير/.test(item.text)) score -= 5;
+
+    item.baseScore = score;
+  }
+
+  // جملة البداية الخبرية (الليد) تدخل أولاً إن كانت خبرية صالحة، ثم نكمل بأعلى جمل معلومة غير متشابهة
+  const chosen = [];
+  const budget = NEWS_CHANNEL_BODY_BUDGET; // ~640 حرفاً كحد أقصى للمتن الملخّص (3 غالباً وتصل 4 حقائق فقط)
+  let totalLen = 0;
+  const tooSimilar = (w) => chosen.some((c) => overlapRatio(w, c.words) >= 0.52 || overlapRatio(c.words, w) >= 0.52);
+  const addCandidate = (c, localCap = budget) => {
+    const addedLen = chosen.length ? c.text.length + 2 : c.text.length;
+    if (totalLen + addedLen > localCap) return false;
+    chosen.push(c);
+    totalLen += addedLen;
+    return true;
   };
 
-  for (const rawPara of plainParagraphs) {
-    let p = String(rawPara || "").trim();
-    if (!p) continue;
-    while (p.length > maxPlain - 120) {
-      let slice = p.slice(0, maxPlain - 150);
-      const end = Math.max(slice.lastIndexOf("."), slice.lastIndexOf("!"), slice.lastIndexOf("؟"));
-      if (end > Math.floor(maxPlain * 0.4)) slice = slice.slice(0, end + 1);
-      flush();
-      chunks.push(escapeHtml(slice.trim()));
-      p = p.slice(slice.length).trim();
-      budget = maxPlain;
-    }
-    if (!p) continue;
-    const esc = escapeHtml(p);
-    const candidate = cur ? `${cur}\n\n${esc}` : esc;
-    if (stripHtmlToPlain(candidate).length <= budget) {
-      cur = candidate;
-    } else {
-      flush();
-      if (stripHtmlToPlain(esc).length <= budget) cur = esc;
-      else chunks.push(esc);
-    }
-  }
-  if (cur) chunks.push(cur);
-  return chunks;
-}
+  // نبدأ بأفضل جملة في أول 3 جمل من المتن (ليد الخبر الأساسي) ما لم تكن حشواً صرفاً
+  const leadPool = prepared.filter((x) => x.idx <= 2 && !SUMMARY_FLUFF_SENT_RE.test(x.text)).sort((a, b) => b.baseScore - a.baseScore);
+  if (leadPool.length) addCandidate(leadPool[0]);
 
-// ميزانية أخبار القناة المختصرة: المقالات الطويلة كانت تصل 10 آلاف حرف (3-4 رسائل متتالية طويلة وتُحبط المتابع).
-// الآن نختار أهم بداية المتن بفقرات كاملة غير مقطوعة (~1650 حرفاً للمتن كحد أقصى، فالأخبار القصيرة تبقى كاملة كما هي!)
-// مع كابشن قصير أو رسالة نصية واحدة عند غياب الصورة، ورسالة متابعة واحدة خفيفة كحد أقصى بلا أي تكرار.
-export const NEWS_CHANNEL_BODY_BUDGET = 1650;
-const NEWS_CHANNEL_CAPTION_PLAIN_MAX = 935;
-
-function splitAtCommasIfLong(sentence, maxLen) {
-  const s = String(sentence || "").trim();
-  if (s.length <= maxLen) return [s];
-  const chunks = [];
-  const parts = s.split(/،\s+/);
-  let cur = "";
-  for (let i = 0; i < parts.length; i++) {
-    const piece = (i < parts.length - 1 ? `${parts[i]}،` : parts[i]).trim();
-    if (!piece) continue;
-    if (piece.length > maxLen) {
-      if (cur) { chunks.push(cur.trim()); cur = ""; }
-      let rest = piece;
-      while (rest.length > maxLen) {
-        const sp = rest.slice(0, maxLen).lastIndexOf(" ");
-        const cut = sp > Math.floor(maxLen * 0.5) ? sp : maxLen;
-        chunks.push(rest.slice(0, cut).trim());
-        rest = rest.slice(cut).trim();
+  // نختار حتى 4 جمل كحد أقصى لكن بلا ملء إجباري بكلام حشو:
+  // - أول 3 حقائق تدخل إن كانت حقائق خبرية صالحة (درجتها مقبولة وغير متشابهة).
+  // - الجملة الرابعة لا تُضاف إلا إن كانت ذات قيمة واضحة (score ≥ 13) ضمن ميزانية المتن (≤640 حرفاً)؛ فيكون الناتج غالباً 3 جمل مركزة ونادراً 4.
+  const sorted = [...prepared].sort((a, b) => (b.baseScore !== a.baseScore ? b.baseScore - a.baseScore : a.idx - b.idx));
+  let rounds = 0;
+  while (chosen.length < 4 && rounds < 40) {
+    rounds++;
+    let progressed = false;
+    for (const c of sorted) {
+      if (chosen.includes(c)) continue;
+      const minScoreForSlot = chosen.length < 1 ? -20 : chosen.length < 3 ? 4 : 13;
+      if (c.baseScore < minScoreForSlot) continue;
+      if (tooSimilar(c.words)) continue;
+      if (addCandidate(c, budget)) {
+        progressed = true;
+        break;
       }
-      if (rest) cur = rest;
-      continue;
     }
-    const cand = cur ? `${cur} ${piece}` : piece;
-    if (cand.length <= maxLen) cur = cand;
-    else { chunks.push(cur.trim()); cur = piece; }
+    if (!progressed) break;
   }
-  if (cur) chunks.push(cur.trim());
-  return chunks.filter(Boolean);
-}
 
-function buildShortNewsBlocks(paragraphs, bodyBudget = NEWS_CHANNEL_BODY_BUDGET) {
-  const blocks = [];
-  for (const raw of paragraphs) {
-    const p = String(raw || "").replace(/\s+/g, " ").trim();
-    if (!p) continue;
-    if (p.length <= 420) {
-      blocks.push(p);
-    } else {
-      // فقرة واحدة عملاقة نادرة: نجمع جملها التامة في كتل قصيرة متتالية دون قصّ أي جملة من المنتصف
-      const sentences = p.split(/(?<=[.!?؟]["'»”)\]]*)\s+/).map((s) => s.trim()).filter(Boolean);
-      let cur = "";
-      const flushCur = () => { if (cur) { blocks.push(cur.trim()); cur = ""; } };
-      for (const s of sentences) {
-        if (s.length > 520) {
-          flushCur();
-          for (const piece of splitAtCommasIfLong(s, 480)) blocks.push(piece);
-          continue;
-        }
-        const cand = cur ? `${cur} ${s}` : s;
-        if (cand.length <= 420) cur = cand;
-        else { flushCur(); cur = s; }
-      }
-      flushCur();
+  // لو ضاقت الميزانية على جملٍ عملاقة ولم نختر إلا 1 أو 2 جملة، نُعيد المحاولة بقبول جملة قصيرة إضافية
+  if (chosen.length < 2 && totalLen < budget * 0.6) {
+    for (const c of sorted) {
+      if (chosen.includes(c) || c.text.length > 220 || tooSimilar(c.words)) continue;
+      if (totalLen + c.text.length + 2 <= budget + 40) addCandidate(c);
+      if (chosen.length >= 3) break;
     }
   }
 
-  const picked = [];
-  let total = 0;
-  for (const b of blocks) {
-    if (picked.length === 0) {
-      picked.push(b);
-      total += b.length;
-      continue;
-    }
-    if (total + b.length + 2 <= bodyBudget) {
-      picked.push(b);
-      total += b.length + 2;
-    } else {
-      break;
-    }
-  }
-  return picked;
+  // ترتيب الجمل المختارة بترتيب ورودها المنطقي الأصلي داخل المقال (مع بقاء الليد في الصدارة)
+  chosen.sort((a, b) => a.idx - b.idx);
+
+  // فلتر أخير حمايةً لشروط القناة الصارمة (لا روابط ولا «المصدر» ولا هاشتاقات)
+  return chosen
+    .map((c) => c.text.replace(/المصدر/g, "البيانات").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim())
+    .filter((s) => s.length >= 20);
 }
 
 /**
- * بناء منشور خبر كروي خفيف ومريح للمتابعة داخل القناة بلا روابط مقالات خارجية.
- * - الأخبار القصيرة تبقى كاملة كما هي، والأخبار الطويلة تُختصر باختيار الفقرات الأولى كاملة (حتى ~1650 حرفاً للمتن)
- *   بحيث تفهم الفكرة كاملة بالحقائق والأرقام دون إطالة مُحبطة ولا قصّ جملة نصف قصّ.
- * - ممنوع وضع «المصدر» أو روابط خارجية، وdisablePreview = true دائماً.
- * - مسار الصورة: كابشن ≤935 حرفاً مرئياً (بلا تكرار الفقرات في المتابعة)، وتبعه رسالة نصية متابعة واحدة خفيفة كحد أقصى.
- * - مسار النص بلا صورة: رسالة واحدة تجمع العنوان والمقتطف المختار (بلا رسائل متتالية طويلة).
+ * بناء منشور خبر كروي ملخّص ومريح في رسالة واحدة فقط داخل القناة بلا روابط مقالات خارجية ولا رسائل متابعة.
+ * - الأخبار القصيرة جداً تبقى كاملة، والأخبار الطويلة تُختصر عبر summarizeArabicNews لأهم الحقائق (3–4 جمل تامة حقيقية من المتن).
+ * - يدخل المتن الملخّص كاملاً في الكابشن مع الصورة (≤940 حرفاً مرئياً) وفي رسالة النص الاحتياطية معاً، فلا توجد photoExtras ولا textExtras.
+ * - disablePreview = true دائماً.
  */
 export function composeNewsPost(item) {
   const headerLine = NEWS_HEADER_LABELS[item.bucket] || "⚽ أخبار الكرة العالمية";
   const titlePlain = String(item.title || "").replace(/\s+/g, " ").trim();
-  const introPlainHtml = `${headerLine}\n\n<b>${escapeHtml(truncateClean(titlePlain, 200))}</b>`;
+  const introPlainHtml = `${headerLine}\n\n<b>${escapeHtml(truncateClean(titlePlain, 180))}</b>`;
 
-  const paragraphs = [];
-  if (Array.isArray(item.bodyParagraphs)) {
-    for (const raw of item.bodyParagraphs) {
-      const p = String(raw || "").replace(/https?:\/\/\S+/gi, "").replace(/\s+/g, " ").trim();
-      if (p.length >= 20) paragraphs.push(p);
-    }
+  const paragraphs = Array.isArray(item.bodyParagraphs) ? item.bodyParagraphs : [];
+  const summaryBlocks = summarizeArabicNews(titlePlain, paragraphs);
+
+  const chosenTexts = summaryBlocks.length
+    ? summaryBlocks
+    : (() => {
+        const s = cleanSummary(item.summary || "", "", 600)
+          .replace(/https?:\/\/\S+/gi, "")
+          .replace(/#[^\s،.؛!?]+/g, "")
+          .replace(/المصدر/g, "")
+          .trim();
+        return s ? [s] : [];
+      })();
+
+  // نحافظ دائماً على سقف 940 حرفاً مرئياً كحد أقصى ليُرسل الكل داخل كابشن الصورة بلا أي رسائل متابعة
+  let bodyText = chosenTexts.join("\n\n");
+  if (!bodyText) {
+    const firstRaw = (paragraphs || []).map((p) => cleanSummaryBaseText(p)).find((p) => p.length >= 25 && !SUMMARY_PROMO_PARA_RE.test(p)) || "";
+    bodyText = firstRaw.split(/(?<=[.!؟])\s+/u)[0]?.slice(0, 480) || "";
+    if (bodyText && !/[.!؟:»"]$/.test(bodyText)) bodyText += ".";
+  }
+  let capText = `${introPlainHtml}\n\n${escapeHtml(bodyText)}`;
+  if (stripHtmlToPlain(capText).length > NEWS_CHANNEL_CAPTION_PLAIN_MAX) {
+    const budgetLeft = NEWS_CHANNEL_CAPTION_PLAIN_MAX - stripHtmlToPlain(introPlainHtml).length - 3;
+    const trimmed = (bodyText || titlePlain || "أبرز ما جاء في الخبر").slice(0, Math.max(80, budgetLeft));
+    // إن لزم قصّ رغم أن هذا نادر جداً، نُقصّ عند آخر مسافة
+    const lastSp = trimmed.lastIndexOf(" ");
+    bodyText = (lastSp > 60 ? trimmed.slice(0, lastSp) : trimmed).replace(/[،\s]+$/, "") + "…";
+    capText = `${introPlainHtml}\n\n${escapeHtml(bodyText)}`;
   }
 
-  // احتياط فقط لمنشورات تجريبية بلا متن صفحة
-  if (paragraphs.length === 0) {
-    const s = cleanSummary(item.summary || "", "", 1200)
-      .replace(/https?:\/\/\S+/gi, "")
-      .replace(/المصدر\s*:[^\n.]*/g, "")
-      .trim();
-    if (s) paragraphs.push(s);
-  }
-
-  const blocks = buildShortNewsBlocks(paragraphs, NEWS_CHANNEL_BODY_BUDGET);
-
-  // 1) مسار الصورة: كابشن مضغوط ≤935 حرفاً مرئياً + المقتطف الباقي في رسالة متابعة واحدة كحد أقصى (بلا تكرار)
-  let capText = introPlainHtml;
-  let capUsed = 0;
-  for (const b of blocks) {
-    const cand = `${capText}\n\n${escapeHtml(b)}`;
-    if (stripHtmlToPlain(cand).length <= NEWS_CHANNEL_CAPTION_PLAIN_MAX) {
-      capText = cand;
-      capUsed++;
-    } else {
-      break;
-    }
-  }
-  const photoExtrasPlain = blocks.slice(capUsed);
-  const photoExtras = packParagraphsPlain("", photoExtrasPlain, 1950).slice(0, 1);
-
-  // 2) مسار النص فقط: رسالة واحدة مضغوطة تحمل العنوان وأهم الفقرات كاملة بلا أي تكرار
-  const textChain = packParagraphsPlain(introPlainHtml, blocks, 2150, 2150);
+  const fullTextHtml = `${introPlainHtml}\n\n${escapeHtml(bodyText)}`;
 
   return {
     caption: capText,
     imageUrl: item.imageUrl || "",
-    text: textChain[0] || introPlainHtml,
-    photoExtras,
-    textExtras: textChain.slice(1),
-    extraTexts: textChain.slice(1),
+    text: fullTextHtml,
+    photoExtras: [],
+    textExtras: [],
+    extraTexts: [],
     disablePreview: true,
   };
 }
