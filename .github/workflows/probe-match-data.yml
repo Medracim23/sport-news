@@ -1,0 +1,22 @@
+name: استطلاع بيانات المباريات (مؤقت على فرع الجلسة فقط)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - arena/320aaf54-sport-news
+    paths:
+      - ".github/workflows/probe-match-data.yml"
+      - "scripts/probe-match-data.mjs"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: تشغيل فحص مصادر المباريات واستخراج نص المقالات (قراءة فقط)
+        run: node scripts/probe-match-data.mjs
