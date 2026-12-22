@@ -4,28 +4,41 @@ on:
     branches:
       - arena/fb55317a-sport-news
 permissions:
-  contents: read
+  contents: write
 jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: قراءة HTML قناة t.me/s العامة والتحقق من وسم video ونظافة الكابشن
+      - uses: actions/checkout@v4
+        with:
+          ref: arena/fb55317a-sport-news
+      - name: فحص HTML قناة t.me/s العامة وحفظه في تقرير على الفرع الجانبي فقط
         run: |
           node -e '
+            const fs = require("fs");
             (async () => {
+              const lines = [];
               const r = await fetch("https://t.me/s/SportNews2300", { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" } });
               const h = await r.text();
               const parts = h.split(/data-post="SportNews2300\//);
-              const recent = parts.slice(-14).map(p => p.split("\"")[0]);
-              console.log("Fetched t.me/s status=" + r.status + " total messages on page=" + (parts.length - 1) + " recent ids=" + recent.join(","));
-              for (const p of parts.slice(-14)) {
+              lines.push("status=" + r.status + " countOnPage=" + (parts.length - 1) + " now=" + new Date().toISOString());
+              for (const p of parts.slice(-18)) {
                 const id = p.split("\"")[0];
                 const vidCnt = (p.match(/<video[\s>]/g) || []).length;
+                const vsrc = (p.match(/<video[^>]*src="([^"]+)"/) || [])[1] || "";
                 const txtM = p.match(/<div class="tgme_widget_message_text[^"]*"[^>]*>([\s\S]*?)<\/div>/);
                 const rawTxt = txtM ? txtM[1] : "";
-                const plain = rawTxt.replace(/<br\s*\/?>/gi, " | ").replace(/<[^>]+>/g, "").slice(0, 210);
-                console.log("MID=" + id + " <video>count=" + vidCnt + " hasHttp=" + /https?:\/\/(?!cdn4\.telesco)/.test(rawTxt.replace(/href="[^"]*"/g,"")) + " text=" + plain);
+                const cleanT = rawTxt.replace(/href="[^"]*"/g, "");
+                const plain = rawTxt.replace(/<br\s*\/?>/gi, " | ").replace(/<[^>]+>/g, "").slice(0, 240);
+                lines.push("MID=" + id + " videos=" + vidCnt + " hasMp4=" + (vsrc.includes(".mp4")) + " httpInBody=" + cleanT.includes("http") + " المصدر=" + plain.includes("المصدر") + " txt=" + plain);
               }
+              fs.writeFileSync("tmp-verify-report.txt", lines.join("\n") + "\n");
             })();
           '
+      - name: رفع التقرير لفرع الجلسة فقط
+        run: |
+          git config user.name "arena-probe"
+          git config user.email "probe@arena.local"
+          git add tmp-verify-report.txt
+          git commit -m "tmp verify report" && git push origin HEAD:arena/fb55317a-sport-news
