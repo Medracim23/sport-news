@@ -476,6 +476,7 @@ export const HARD_FOOTBALL_RE = listToRegex([
   "اتحاد الجزائر", "اتحاد بسكرة", "اتحاد خنشلة", "اتحاد عنابة", "اتحاد بلعباس", "اتحاد سوق أهراس",
   "شبيبة القبائل", "شبيبة الساورة", "شباب بلوزداد", "شباب قسنطينة", "شباب باتنة",
   "شباب عين تموشنت", "شباب عين مليلة", "وفاق سطيف", "أولمبيك أقبو", "أولمبيك المدية", "بارادو",
+  "اتحاد العاصمة", "جمعية الشلف", "اتحاد الحراش", "شباب الساورة",
   // أندية أفريقية وعربية كبرى
   "الترجي الرياضي", "الترجي", "بيراميدز", "الزمالك", "الأهلي المصري", "الهلال السعودي", "الهلال يكتسح", "النصر السعودي",
   "النادي الأفريقي", "الإفريقي التونسي", "ماميلودي صنداونز", "صنداونز", "الرجاء الرياضي", "الوداد الرياضي", "الوداد المغربي",
@@ -508,10 +509,14 @@ export const HARD_FOOTBALL_RE = listToRegex([
 
 export const LOCAL_ALGERIA_RE = listToRegex([
   "الرابطة الأولى", "الرابطة المحترفة", "رابطة المحترفة", "الرابطة الجزائرية", "الدوري الجزائري", "موبيليس",
-  "مولودية الجزائر", "مولودية وهران", "المولودية", "اتحاد الجزائر", "اتحاد بسكرة", "اتحاد خنشلة", "اتحاد عنابة",
-  "شبيبة القبائل", "شبيبة الساورة", "شباب بلوزداد", "شباب قسنطينة", "شباب باتنة",
+  "مولودية الجزائر", "مولودية وهران", "المولودية", "مولودية", "اتحاد الجزائر", "اتحاد العاصمة", "اتحاد بسكرة", "اتحاد خنشلة", "اتحاد عنابة",
+  "شبيبة القبائل", "شبيبة الساورة", "شباب الساورة", "شباب بلوزداد", "شباب قسنطينة", "شباب باتنة",
   "شباب عين تموشنت", "شباب عين مليلة", "وفاق سطيف", "أولمبيك أقبو", "أولمبيك المدية", "بارادو",
+  "جمعية الشلف", "اتحاد الحراش",
 ]);
+
+// لقب المنتخب الجزائري «الخضر» بحروف مستقلة (حتى لا يتطابق داخل كلمات مثل «الخضراء»)، مع استبعاد ذكر جنسية أخرى
+export const ALGERIA_KHODAR_RE = /(?<![\u0621-\u064A])الخضر(?![\u0621-\u064A])/;
 
 export const ALGERIA_TEAM_OR_STAR_RE = listToRegex([
   "المنتخب الجزائري", "منتخب الجزائر", "أفلام الخضر",
@@ -600,10 +605,17 @@ export function classifyFootballItem(item) {
     return { ok: false, score: 0, bucket: "", scope: "world", reason: "not-football" };
   }
 
-  const titleLocal = LOCAL_ALGERIA_RE.test(titleText);
+  const titleKhodar = ALGERIA_KHODAR_RE.test(titleText) && !/السعودي|المغربي|المصري/.test(titleText);
+  const algeriaSourceHint = /ennaharonline\.com|echoroukonline\.com/i.test(`${item.feedUrl || ""} ${item.link || ""}`);
+  const isNationalTeam =
+    /منتخب الجزائر|المنتخب الجزائري/.test(title) ||
+    titleKhodar ||
+    (/المنتخب الوطني/.test(titleText) &&
+      (algeriaSourceHint || /الجزائر|الخضر/.test(full)) &&
+      !/المنتخب الوطني[^\n]{0,14}(?:المغربي|السعودي|المصري|التونسي)/.test(titleText));
+  const titleLocal = LOCAL_ALGERIA_RE.test(titleText) || titleKhodar || isNationalTeam;
   const bodyLocal = LOCAL_ALGERIA_RE.test(full);
   const titleStar = ALGERIA_TEAM_OR_STAR_RE.test(titleText);
-  const isNationalTeam = /منتخب الجزائر|المنتخب الجزائري/.test(title);
   const titleCaf = CAF_RE.test(titleText);
   const titleWorld = WORLD_CLUBS_LEAGUES_RE.test(titleText);
   const isResult = MATCH_RESULT_WORDS_RE.test(title) || /\b\d+\s*[-–:]\s*\d+\b/.test(title);
