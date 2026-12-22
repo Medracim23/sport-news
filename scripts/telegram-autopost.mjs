@@ -38,6 +38,7 @@ import {
   loadSiteArticles,
   parseRssFeed,
   publishPost,
+  titleKeywords,
   titlesSimilar,
 } from "./lib/telegram-common.mjs";
 
@@ -186,6 +187,30 @@ export async function fetchAllRssItems(sources = RSS_SOURCES, options = {}) {
 const GENERAL_SOURCE_DOMAINS_RE = /ennaharonline\.com|echoroukonline\.com/i;
 const EXPLICIT_NON_FOOTBALL_TITLE_RE = /الفورمولا|سباق السيارات|التنس|مضرب|كرة اليد|كرة السلة|الملاكمة|كرة الطائرة|السباحة/;
 
+const RESULT_HEADLINE_RE = /هزم|يسقط|سقط|تعادل|سحق|اكتسح|يفوز|فاز|ثنائ|ثلاثي|رباعي|خماسي/;
+const GENERIC_MATCH_TOKENS = new Set(["دوري", "الدوري", "روشن", "كاس", "بطوله", "مباراه", "مباريات"]);
+
+function isResultHeadline(title) {
+  return RESULT_HEADLINE_RE.test(title) || /\d+\s*[-–:]\s*\d+/.test(title);
+}
+
+/**
+ * يمنع تكرار الخبر نفسه: إما بتشابه الصياغة، أو خبران عن «نتيجة نفس المباراة» صدرا من مصدرين بعناوين مختلفة.
+ */
+export function newsStoriesOverlap(titleA, titleB) {
+  if (titlesSimilar(titleA, titleB)) return true;
+  if (isResultHeadline(titleA) && isResultHeadline(titleB)) {
+    const a = titleKeywords(titleA);
+    const b = titleKeywords(titleB);
+    let specificCommon = 0;
+    for (const w of a) {
+      if (b.has(w) && !GENERIC_MATCH_TOKENS.has(w)) specificCommon++;
+    }
+    return specificCommon >= 3;
+  }
+  return false;
+}
+
 export function getEligibleNews(rawItems, state, nowMs) {
   const eligible = [];
 
@@ -206,8 +231,10 @@ export function getEligibleNews(rawItems, state, nowMs) {
     const cls = classifyFootballItem(item);
     if (!cls.ok) continue;
 
-    // تجنّب نفس الخبر الذي أُرسل من قبل بصياغة أخرى
-    if (state.sentNewsTitles.some((entry) => titlesSimilar(entry.title, item.title))) continue;
+    // تجنّب نفس الخبر الذي أُرسل من قبل بصياغة أخرى (نركز على آخر 500 خبر للفحص المعمق للنتائج ليبقى التشغيل سريعاً)
+    const recentTitles = state.sentNewsTitles.slice(-500);
+    if (recentTitles.some((entry) => titlesSimilar(entry.title, item.title))) continue;
+    if (isResultHeadline(item.title) && recentTitles.some((entry) => newsStoriesOverlap(entry.title, item.title))) continue;
 
     eligible.push({
       ...item,
@@ -225,7 +252,7 @@ export function getEligibleNews(rawItems, state, nowMs) {
 
   const kept = [];
   for (const item of eligible) {
-    if (kept.some((c) => titlesSimilar(c.title, item.title))) continue;
+    if (kept.some((c) => newsStoriesOverlap(c.title, item.title))) continue;
     kept.push(item);
   }
   return kept;
@@ -326,7 +353,7 @@ async function attemptType(type, ctx) {
         (c) =>
           !failedLinks.has(c.canonicalLink) &&
           !batchLinks.has(c.canonicalLink) &&
-          !batchTitles.some((t) => titlesSimilar(t, c.title))
+          !batchTitles.some((t) => newsStoriesOverlap(t, c.title))
       );
       if (candidates.length === 0) break;
 

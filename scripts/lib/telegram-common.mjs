@@ -586,6 +586,9 @@ export function classifyFootballItem(item) {
   if (HARD_EXCLUDE_RE.test(full)) {
     return { ok: false, score: 0, bucket: "", scope: "world", reason: "excluded-topic" };
   }
+  if (/القنوات الناقلة|جدول مباريات/i.test(titleText)) {
+    return { ok: false, score: 0, bucket: "", scope: "world", reason: "seo-schedule-page" };
+  }
 
   const hasStrongFootball = HARD_FOOTBALL_RE.test(full);
   if (NON_FOOTBALL_SPORT_RE.test(title) && !/كرة القدم/.test(full) && !LOCAL_ALGERIA_RE.test(full)) {
