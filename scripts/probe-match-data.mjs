@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-/** فحص استطلاعي 4 — قراءة فقط ومتزامن آمن. */
+/** فحص استطلاعي 5 — يكتب تقريره في ملف نصي ليتم قراءته من الفرع مباشرة بلا سقف 10 إشعارات. */
+import fs from "node:fs";
+
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-let seq = 0;
-function note(title, msg) {
-  seq++;
-  const clean = String(msg).replace(/[\r\n]+/g, " ⏎ ").slice(0, 3600);
-  console.log(`::notice title=${String(seq).padStart(2, "0")} - ${title}::${clean}`);
+const lines = [];
+function add(title, body) {
+  lines.push(`\n### ${title}\n${body}`);
 }
 async function fetchTextSafe(url, ms = 10000) {
   const ac = new AbortController();
@@ -34,108 +34,150 @@ async function pool(items, size, worker) {
   return out;
 }
 
-// 1) جدول المباريات القادمة من schedule أو scoreboard لأيام 22 ديسمبر إلى 5 يناير
-const DAYS = ["20261222", "20261223", "20261224", "20261225", "20261226", "20261227", "20261228", "20261229", "20261230", "20270101", "20270102", "20270103"];
-const LEAGUES = [["eng.1", "الإنجليزي"], ["esp.1", "الإسباني"], ["ita.1", "الإيطالي"], ["ger.1", "الألماني"], ["fra.1", "الفرنسي"], ["uefa.champions", "أبطال أوروبا"], ["ksa.1", "روشن السعودي"]];
-const jobsList = [];
-for (const [slug, label] of LEAGUES) {
-  for (const d of DAYS) jobsList.push({ slug, label, d, url: `https://site.api.espn.com/apis/site/v2/sports/soccer/${slug}/scoreboard?dates=${d}` });
-}
-const results = await pool(jobsList, 12, (x) => getJ(x.url));
-const preMap = new Map();
-let perDayBrief = [];
-jobsList.forEach((x, i) => {
-  const evs = results[i]?.events || [];
-  if (evs.length) {
-    perDayBrief.push(`${x.slug} ${x.d}: ${evs.length} مباراة`);
-    for (const e of evs) {
-      if (e.status?.type?.state === "pre") {
-        const comp = e.competitions?.[0];
-        preMap.set(`${x.slug}:${e.id}`, {
-          id: String(e.id), slug: x.slug, label: x.label, date: e.date,
-          home: comp?.competitors?.find((c) => c.homeAway === "home")?.team?.displayName,
-          away: comp?.competitors?.find((c) => c.homeAway === "away")?.team?.displayName,
-        });
+const nowMs = Date.now();
+add("الساعة الآن على Runner", new Date(nowMs).toISOString());
+
+// 1) البحث عن مباريات pre خلال الساعات الـ24 القادمة في بطولات متنوعة (لمعرفة حقل التشكيلة الرسمية المعلنة قبل البداية)
+const EXTRA = [
+  "eng.1", "esp.1", "ita.1", "ger.1", "fra.1", "ksa.1", "tur.1", "uefa.champions", "uefa.europa",
+  "ned.1", "por.1", "bel.1", "egy.1", "mar.1", "afc.champions", "caf.champions", "conmebol.libertadores",
+  "mex.1", "arg.1", "bra.1", "usa.1", "fifa.world", "uefa.europa.conf", "eng.league_cup", "esp.copa_del_rey", "ita.coppa_italia",
+];
+const boards = await pool(EXTRA, 10, (s) => getJ(`https://site.api.espn.com/apis/site/v2/sports/soccer/${s}/scoreboard?dates=20261222`));
+const preCandidates = [];
+boards.forEach((b, i) => {
+  for (const e of b?.events || []) {
+    const dt = Date.parse(e.date);
+    if (e.status?.type?.state === "pre") {
+      preCandidates.push({ slug: EXTRA[i], id: String(e.id), date: e.date, diffMin: Math.round((dt - nowMs) / 60000), label: `${e.competitions?.[0]?.competitors?.find((c) => c.homeAway === "home")?.team?.displayName} × ${e.competitions?.[0]?.competitors?.find((c) => c.homeAway === "away")?.team?.displayName}` });
+    }
+  }
+});
+preCandidates.sort((a, b) => a.diffMin - b.diffMin);
+add("مباريات pre في 22 ديسمبر في كل البطولات المجرّبة (وقتها بالدقائق من الآن)", preCandidates.length ? preCandidates.slice(0, 30).map((p) => `${p.slug} | بعد ${p.diffMin} دقيقة | ${p.date} | ${p.label}`).join("\n") : "لا يوجد pre في 22 ديسمبر لهذه البطولات");
+
+// نجرب أيضاً scoreboard بدون dates لبطولات قد تكون في منتصف موسم مختلف (لتجد أقرب pre خلال 72 ساعة)
+const boards2 = await pool(EXTRA.slice(9), 8, (s) => getJ(`https://site.api.espn.com/apis/site/v2/sports/soccer/${s}/scoreboard`));
+const preNear = [];
+boards2.forEach((b, i) => {
+  for (const e of b?.events || []) {
+    const dt = Date.parse(e.date);
+    const diffMin = Math.round((dt - nowMs) / 60000);
+    if (e.status?.type?.state === "pre" && diffMin > -60 && diffMin < 60 * 96) {
+      preNear.push({ slug: EXTRA.slice(9)[i], id: String(e.id), date: e.date, diffMin, label: `${e.competitions?.[0]?.competitors?.find((c) => c.homeAway === "home")?.team?.displayName} × ${e.competitions?.[0]?.competitors?.find((c) => c.homeAway === "away")?.team?.displayName}` });
+    }
+  }
+});
+preNear.sort((a, b) => a.diffMin - b.diffMin);
+add("أقرب مباريات pre في 96 ساعة القادمة من كافة scoreboard العامة", preNear.length ? preNear.slice(0, 20).map((p) => `${p.slug} | بعد ${p.diffMin} د | ${p.date} | ${p.label}`).join("\n") : "لا شيء");
+
+const closePre = preCandidates.filter((p) => p.diffMin <= 1440).slice(0, 6).concat(preNear.slice(0, 4));
+const closeSums = await pool(closePre, 6, (p) => getJ(`https://site.api.espn.com/apis/site/v2/sports/soccer/${p.slug}/summary?event=${p.id}`));
+closePre.forEach((p, i) => {
+  const j = closeSums[i];
+  if (!j) return;
+  const rInfo = (j.rosters || []).map((r) => {
+    const rr = r.roster || [];
+    const st = rr.filter((x) => x.starter);
+    const posSample = rr[0]?.position;
+    return `${r.team?.displayName}: roster.length=${rr.length} starters=${st.length} posType=${typeof posSample} posVal=${JSON.stringify(posSample)} sampleStarters=${st.slice(0, 3).map((x) => x.athlete?.displayName + "(" + (typeof x.position === "string" ? x.position : x.position?.abbreviation) + ")").join(",")}`;
+  });
+  const bxPlayers = (j.boxscore?.players || []).map((bp) => `${bp.team?.abbreviation}: lineups=${Array.isArray(bp.lineups) ? bp.lineups.length : "no"} stats=${(bp.statistics || []).map((s) => s.name || s.label + "(" + (s.athletes || []).length + ")").join("+")}`).join(" || ");
+  add(`تشكيلة قبل البداية (${p.slug} بعد ${p.diffMin} د: ${p.label})`, `${rInfo.join("\n")}\nboxscore.players: ${bxPlayers || "لا يوجد"}\nkeys في summary: ${Object.keys(j).join(",")}`);
+});
+
+// 2) أحداث التسلل الملغى والأهداف الملغية وقرارات VAR من keyEvents و commentary في مباريات كثيرة من 20 و21 ديسمبر
+const daysToScan = ["20261220", "20261221"];
+const LEAGUES = ["eng.1", "esp.1", "ita.1", "ger.1", "fra.1", "uefa.champions", "uefa.europa", "ksa.1", "tur.1"];
+const scanJobs = [];
+for (const l of LEAGUES) for (const d of daysToScan) scanJobs.push({ l, d });
+const scanBoards = await pool(scanJobs, 9, (x) => getJ(`https://site.api.espn.com/apis/site/v2/sports/soccer/${x.l}/scoreboard?dates=${x.d}`));
+const evIds = [];
+scanBoards.forEach((b, i) => {
+  for (const e of b?.events || []) evIds.push({ slug: scanJobs[i].l, id: String(e.id) });
+});
+const uniqEvIds = [...new Map(evIds.map((x) => [x.slug + ":" + x.id, x])).values()];
+const sums = await pool(uniqEvIds, 10, (x) => getJ(`https://site.api.espn.com/apis/site/v2/sports/soccer/${x.slug}/summary?event=${x.id}`));
+
+let commKeysSample = "";
+const offsideShort = [];
+const disallowComm = [];
+const keTypes = new Set();
+const disallowKE = [];
+sums.forEach((j, idx) => {
+  if (!j) return;
+  for (const c of (j.commentary || []).slice(0, 1)) {
+    if (!commKeysSample) commKeysSample = JSON.stringify({ keys: Object.keys(c), time: c.time, clock: c.clock, displayClock: c.displayClock, period: c.period, id: c.id, type: c.type, text: c.text });
+  }
+  for (const c of j.commentary || []) {
+    const t = String(c.text || "");
+    if (/^Offside,/i.test(t) && offsideShort.length < 3) offsideShort.push(`time=${c.time?.displayValue || c.clock?.displayValue} id=${c.id} text=${t}`);
+    if (/disallow|ruled out|no goal|overturned/i.test(t) && disallowComm.length < 12) disallowComm.push(`${uniqEvIds[idx].slug} time=${c.time?.displayValue || c.clock?.displayValue} text=${t.slice(0, 240)}`);
+  }
+  for (const k of j.keyEvents || []) {
+    const kt = k.type?.text || "?";
+    keTypes.add(kt);
+    if (!/^Goal( - Header)?$/i.test(kt) || /disallow/i.test(kt + " " + k.text)) {
+      if (/disallow|offside|VAR|penalty|handball|no goal|overturn/i.test(`${kt} ${k.text || ""}`) && disallowKE.length < 14) {
+        disallowKE.push(`${uniqEvIds[idx].slug} type="${kt}" (${k.type?.type}) id=${k.id} min=${k.clock?.displayValue} scoringPlay=${k.scoringPlay} text=${(k.text || "").slice(0, 200)}`);
       }
     }
   }
 });
-const pres = [...preMap.values()].sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
-note("مباريات pre القادمة من 22 ديسمبر حتى 3 يناير", `${pres.length} مباراة قادمة — أوائلها: ${pres.slice(0, 12).map((p) => `${p.label} ${p.date.slice(0, 16)}: ${p.home} × ${p.away}`).join(" | ")}`);
+add("جميع أنواع keyEvents الموجودة عبر عدة مباريات (" + keTypes.size + " نوعاً)", [...keTypes].join(" | "));
+add("هيكل كائن commentary[0]", commKeysSample);
+add("مثال حالات التسلل من commentary (مع id والحقل الزمني)", offsideShort.join("\n"));
+add("الأهداف الملغية وقرارات VAR في commentary", disallowComm.length ? disallowComm.join("\n") : "لا يوجد نص disallow في هذه المباريات");
+add("الأهداف الملغية وقرارات VAR في keyEvents", disallowKE.length ? disallowKE.join("\n") : "لا يوجد");
 
-// 2) نفحص summary لأقرب 6 مباريات pre (سنرى هل rosters فيها starters، وهل formation في header أو boxscore)
-const preSummaries = await pool(pres.slice(0, 8), 6, (p) => getJ(`https://site.api.espn.com/apis/site/v2/sports/soccer/${p.slug}/summary?event=${p.id}`));
-preSummaries.forEach((j, idx) => {
-  const p = pres[idx];
-  if (!j) { note("pre summary غائب", `${p.home} vs ${p.away}`); return; }
-  const rostInfo = (j.rosters || []).map((rr) => {
-    const arr = rr.roster || [];
-    const st = arr.filter((x) => x.starter);
-    const posExample = arr[0]?.position ? JSON.stringify(arr[0].position).slice(0, 90) : "?";
-    return `${rr.team?.displayName}: مجموع=${arr.length} أساسي=${st.length} (أسماء الأساسيين أول 3: ${st.slice(0, 3).map((x) => x.athlete?.displayName).join(", ")})`;
-  });
-  note("شكل rosters قبل المباراة", `${p.label}: ${p.home} vs ${p.away} | التشكيلة: ${rostInfo.join(" || ")} | rosters[0] keys=${Object.keys(j.rosters?.[0] || {}).join(",")} | formation في rosters؟ ${j.rosters?.[0]?.formation || "لا"} | gameInfo venue=${j.gameInfo?.venue?.fullName || "؟"}`);
-});
-
-// 3) التسلل الفعلي وحالات الهدف الملغي في commentary
-// نجلب مباريات يوم 20 ديسمبر من الدوريات الخمسة والسعودي لأن فيها مباريات كثيرة منتهية
-const prevJobs = [];
-for (const [slug, label] of LEAGUES) prevJobs.push(getJ(`https://site.api.espn.com/apis/site/v2/sports/soccer/${slug}/scoreboard?dates=20261220`));
-const prevBoards = await Promise.all(prevJobs);
-const prevEvIds = [];
-prevBoards.forEach((b, i) => {
-  for (const e of (b?.events || []).slice(0, 8)) prevEvIds.push({ slug: LEAGUES[i][0], label: LEAGUES[i][1], id: String(e.id) });
-});
-const prevSums = await pool(prevEvIds, 10, (e) => getJ(`https://site.api.espn.com/apis/site/v2/sports/soccer/${e.slug}/summary?event=${e.id}`));
-const offsideTexts = [];
-const disallowTexts = [];
-prevSums.forEach((j, idx) => {
-  if (!j) return;
-  for (const c of j.commentary || []) {
-    const t = String(c.text || "");
-    const tp = c.type?.text || "";
-    if (/offside/i.test(t + " " + tp) && offsideTexts.length < 6) {
-      offsideTexts.push(`time=${c.time?.displayValue || c.clock?.displayValue} type="${tp}" text="${t.slice(0, 200)}" hasPlayers=${JSON.stringify(c.participants || c.athletesInvolved || null)?.slice(0, 180)}`);
-    }
-    if (/disallow|taken away|cancelled|no goal/i.test(t) && disallowTexts.length < 8) {
-      disallowTexts.push(`time=${c.time?.displayValue || c.clock?.displayValue} type="${tp}" text="${t.slice(0, 200)}"`);
-    }
-  }
-  // وفي keyEvents نبحث عن red card من نوع مختلف عن second yellow أو penalty
-  for (const k of j.keyEvents || []) {
-    if (/penalty/i.test(k.type?.text || "") && disallowTexts.length < 12) {
-      disallowTexts.push(`KEY pen: type="${k.type?.text}" min=${k.clock?.displayValue} text=${(k.text || "").slice(0, 150)}`);
-    }
-  }
-});
-note("أمثلة حالات التسلل الفعلية في commentary", offsideTexts.join("\n") || "لا وجود");
-note("أمثلة الأهداف الملغية/تأثير التسلل في commentary", disallowTexts.join("\n") || "لا وجود");
-
-// 4) متن RT الحقيقي باستخراج أطول حاوية فقرات متناسقة مع عنوان المقال
+// 3) نص مقال RT النقي (بدون بطاقات القائمة الجانبية)
 function dec(s) {
-  return String(s || "").replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/g, " ").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&#39;|&apos;/g, "'")
-    .replace(/&rsquo;/g, "’").replace(/&laquo;/g, "«").replace(/&raquo;/g, "»").replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d))).replace(/\s+/g, " ").trim();
+  return String(s || "").replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<nav\b[^>]*>[\s\S]*?<\/nav>/gi, " ").replace(/<footer\b[^>]*>[\s\S]*?<\/footer>/gi, " ").replace(/<aside\b[^>]*>[\s\S]*?<\/aside>/gi, " ")
+    .replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&quot;/g, '"').replace(/&amp;/g, "&")
+    .replace(/&#39;|&apos;/g, "'").replace(/&rsquo;/g, "’").replace(/&laquo;/g, "«").replace(/&raquo;/g, "»")
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/\s+/g, " ").trim();
 }
 const rtXml = (await fetchTextSafe("https://arabic.rt.com/rss/sport/")).text;
-const rtBlocks = (rtXml.match(/<item\b[^>]*>[\s\S]*?<\/item>/gi) || []).slice(0, 2);
+const rtBlocks = (rtXml.match(/<item\b[^>]*>[\s\S]*?<\/item>/gi) || []).filter((b) => /كرة|دوري|مباراة|يلا|هدف|الهلال|النصر|مدريد|برشلونة|ليفربول/i.test(b)).slice(0, 2);
 for (const b of rtBlocks) {
   const link = dec((b.match(/<link>([\s\S]*?)<\/link>/) || [])[1] || "");
   const title = dec((b.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || "").replace("<![CDATA[", "").replace("]]>", "");
+  const descRaw = dec(((b.match(/<description>([\s\S]*?)<\/description>/) || [])[1] || "").replace("<![CDATA[", "").replace("]]>", ""));
   const pg = await fetchTextSafe(link);
-  const html = pg.text;
-  // نبحث في كل <div ...>...</div>؟ الأفضل نبحث عن الحاوية التي فيها class فيها article__text أو text js-mediator-article
-  const mClass = html.match(/<div[^>]*class="[^"]*(?:article__text|article-text|article_body|article-body|story__text)[^"]*"[^>]*>([\s\S]{200,20000})/i);
-  // نأخذ من بداية class حتى قبل آخر جزء كبير أو نقطع الفقرات p في أول 6000 حرف من بدايتها
-  let paras = [];
-  if (mClass) {
-    const chunk = mClass[1].slice(0, 9000);
-    paras = (chunk.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi) || []).map((p) => dec(p)).filter((p) => p.length >= 50 && !/اقرأ أيضا|شاهد أيضا/.test(p));
+  const html = pg.text.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ");
+
+  // الطريقة 1: من أول فقرة قريبة من ملخص RSS عبر مواقع وسم p في html
+  const pList = [];
+  const re = /<p\b[^>]*>([\s\S]*?)<\/p>/gi;
+  let m;
+  while ((m = re.exec(html)) !== null) {
+    pList.push({ start: m.index, end: m.index + m[0].length, text: dec(m[1]), raw: m[0] });
   }
-  // بديل: استخرج كل <p> ولكن اجتز فقط الفقرات التي تشبه جملاً ممتدة (تحتوي نقطة أو واو عاطف ولا تبدأ بكلمات سياسية) وتأتي بعد عنوان h1
-  const h1Pos = html.indexOf("<h1");
-  const afterH1 = h1Pos >= 0 ? html.slice(h1Pos) : html;
-  const allPsAfterH1 = (afterH1.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi) || []).map((p) => dec(p)).filter((p) => p.length >= 60);
-  note(`RT متن المقال: ${title.slice(0, 50)}`, `HTTP=${pg.status} | class-match موجود=${Boolean(mClass)} وفقراته=${paras.length} | h1Pos=${h1Pos} وكل فقرات p بعد h1 عددها=${allPsAfterH1.length} | نص class match: ${paras.slice(0, 6).join(" // ").slice(0, 1600)} | || بعد h1: ${allPsAfterH1.slice(0, 5).join(" // ").slice(0, 1100)}`);
+  // نجد فقرة البداية التي تشترك في كلمات مع الملخص أو العنوان
+  const tWords = new Set((title + " " + descRaw).replace(/[^\u0621-\u064Aa-zA-Z\s]/g, " ").split(/\s+/).filter((w) => w.length >= 4 && !/^(?:الدوري|مباراة|في|من|على|الى|عن|ضمن|بعد|قبل|بين|هذا|التي|الذي)$/.test(w)));
+  const anchorIdx = pList.findIndex((p) => {
+    if (p.text.length < 40) return false;
+    let matches = 0;
+    for (const w of tWords) if (p.text.includes(w)) matches++;
+    return matches >= 2 || (descRaw.length > 40 && p.text.includes(descRaw.slice(0, 25)));
+  });
+  const chain = [];
+  if (anchorIdx >= 0) {
+    for (let i = anchorIdx; i < pList.length; i++) {
+      const gap = pList[i].start - pList[i - 1].end;
+      if (i > anchorIdx && (gap > 4000 || gap < 0)) break;
+      const txt = pList[i].text;
+      if (/اقرأ أيضا|شاهد أيضا|ناقش الموضوعات/i.test(txt)) continue;
+      if (/أوكرانيا|زيلينسكي|الكونغرس|غزة|إسرائيل|ترامب|النووي/i.test(txt)) break;
+      chain.push(txt);
+    }
+  }
+  // الطريقة 2: مطابقة div article__text
+  const divMatch = html.match(/class="[^"]*(?:article__text|js-mediator-article)[^"]*"[^>]*>([\s\S]{0,12000}?)<\/div>\s*<(?:div|section|aside)/i);
+  add(`مقال RT كروي: ${title.slice(0, 65)}`, `HTTP=${pg.status} | desc RSS=${descRaw.slice(0, 150)}\nطريقة المرساة: anchorIdx=${anchorIdx} (إجمالي فقرات p=${pList.length}) عدد فقرات متسلسلة=${chain.length}\nالنص المستخرج بالمرساة:\n${chain.slice(0, 10).join("\n---\n").slice(0, 2200)}\n\nطريقة article__text (${divMatch ? "وُجدت" : "غير موجودة"}): ${divMatch ? (divMatch[1].match(/<p\b[^>]*>[\s\S]*?<\/p>/gi) || []).map(dec).filter(Boolean).slice(0, 6).join(" // ").slice(0, 1200) : "-"}`);
 }
+
+fs.writeFileSync("probe-report.txt", lines.join("\n"), "utf8");
+console.log("DONE", lines.length);
