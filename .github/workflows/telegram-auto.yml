@@ -61,6 +61,7 @@ jobs:
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           IS_DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         run: |
+          echo "dry=$IS_DRY" >> "$GITHUB_OUTPUT"
           if [ -n "$TG_TOKEN" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           elif [ "$IS_DRY" = "true" ]; then
@@ -111,7 +112,7 @@ jobs:
           node scripts/telegram-autopost.mjs "${ARGS[@]}"
 
       - name: حفظ الذاكرة المحدّثة لتستخدمها الجدولة القادمة
-        if: success() && steps.check.outputs.ready == 'true' && steps.run.conclusion == 'success'
+        if: success() && steps.check.outputs.ready == 'true' && steps.check.outputs.dry != 'true' && steps.run.conclusion == 'success'
         uses: actions/cache/save@v4
         with:
           path: .cache/telegram-state.json
