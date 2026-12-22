@@ -1,149 +1,163 @@
 #!/usr/bin/env node
 /**
- * سكربت إرسال مقالات موقع «المدرج» إلى قناة تيليجرام.
- *
- * الأمان أولاً:
- * - يقرأ التوكن من متغير البيئة TELEGRAM_BOT_TOKEN فقط (لا يقرأه من ملفات الكود).
- * - لا يطبع التوكن أبداً في سجلات الأخطاء.
- * - يعمل بدون أي حزم خارجية (يعتمد على Node 18+ المدمج في GitHub Actions).
+ * إرسال مقالات «المدرج» إلى قناة Sport News (@SportNews2300) فور نشرها على الموقع.
  *
  * الاستخدام:
  *   node scripts/telegram-notify.mjs content/articles/my-article.md
  *   node scripts/telegram-notify.mjs my-article
+ *   node scripts/telegram-notify.mjs --max=1 a.md b.md c.md
+ *
+ * متغيرات البيئة:
+ * - TELEGRAM_BOT_TOKEN (إلزامي للنشر — يُوضع في GitHub Secrets فقط، لا تضعه في الكود).
+ * - TELEGRAM_CHAT_ID   (اختياري — الافتراضي جاهز لقناتك: @SportNews2300).
+ * - SITE_URL           (اختياري — الافتراضي جاهز لموقعك: https://almudraj.pages.dev).
+ *
+ * الأمان: لا يحتاج أي حزم npm خارجية، ولا يطبع التوكن أبداً.
  */
 
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  DEFAULT_CHAT_ID,
+  DEFAULT_SITE_URL,
+  loadSiteArticles,
+  publishPost,
+} from "./lib/telegram-common.mjs";
 
-const args = process.argv.slice(2).map((s) => s.trim()).filter(Boolean);
-
-function resolveFile(input) {
+function resolveFilePath(input) {
   if (input.endsWith(".md")) return path.resolve(process.cwd(), input);
   return path.resolve(process.cwd(), "content", "articles", `${input}.md`);
 }
 
-function parseFrontmatter(content) {
-  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
-  const meta = { title: "", excerpt: "", draft: false };
-  if (!match) return meta;
-  const block = match[1];
-
-  const readField = (key) => {
-    const re = new RegExp(`^${key}:\\s*(.*)$`, "m");
-    const m = block.match(re);
-    if (!m) return "";
-    let val = m[1].trim();
-    if (val.startsWith('"') && val.endsWith('"') && val.length >= 2) {
-      val = val.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, "\\");
-    } else if (val.startsWith("'") && val.endsWith("'") && val.length >= 2) {
-      val = val.slice(1, -1);
+export function parseNotifyArgs(argv) {
+  const files = [];
+  let max = Infinity;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith("--max=")) {
+      const n = Number(a.slice(6));
+      if (Number.isFinite(n) && n > 0) max = Math.floor(n);
+    } else if (a === "--max") {
+      const n = Number(argv[++i]);
+      if (Number.isFinite(n) && n > 0) max = Math.floor(n);
+    } else if (a && !a.startsWith("--")) {
+      files.push(a.trim());
     }
-    return val;
-  };
-
-  meta.title = readField("title");
-  meta.excerpt = readField("excerpt");
-  meta.draft = readField("draft").toLowerCase() === "true";
-  return meta;
+  }
+  return { files, max };
 }
 
-function escapeHtml(str) {
-  return String(str)
+export function runNotify({ files, max = Infinity, dryRun = false } = {}) {
+  const token = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+  if (!token && !dryRun) {
+    throw new Error(
+      "توكن البوت غير موجود (TELEGRAM_BOT_TOKEN). أضفه في GitHub: Settings → Secrets and variables → Actions."
+    );
+  }
+
+  // نحوّل كل المدخلات إلى ملفات موجودة ونرتب الأحدث أولاً حسب تاريخ المقال
+  const all = loadSiteArticles();
+  const resolved = [];
+  for (const item of files || []) {
+    const full = resolveFilePath(item);
+    if (!fs.existsSync(full)) {
+      console.error(`تنبيه: ملف المقال غير موجود وسيتم تخطيه: ${item}`);
+      continue;
+    }
+    const slug = path.basename(full, ".md");
+    const meta = all.find((a) => a.slug === slug);
+    if (meta) resolved.push(meta);
+  }
+
+  resolved.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
+
+  const selected = [];
+  const deferred = [];
+  const seen = new Set();
+  for (const a of resolved) {
+    if (seen.has(a.slug)) continue;
+    seen.add(a.slug);
+    if (a.draft) {
+      console.log(`تخطي: «${a.title}» مسودة غير منشورة (draft: true).`);
+      continue;
+    }
+    if (selected.length < max) selected.push(a);
+    else deferred.push(a);
+  }
+
+  if (deferred.length > 0) {
+    console.log(
+      `حماية من إغراق المشتركين: سيتم إرسال ${selected.length} مقال الآن بدلاً من ${selected.length + deferred.length} دفعة واحدة — المقالات المتبقية (${deferred.map((d) => d.slug).join(", ")}) ستدخل في جدول النشر المسائي التلقائي.`
+    );
+  }
+
+  if (selected.length === 0) {
+    console.log("لا توجد مقالات مؤهلة لإرسالها لقناة تيليجرام. (لم يحدث شيء خاطئ)");
+    return Promise.resolve({ ok: true, sent: 0 });
+  }
+
+  const chatId = (process.env.TELEGRAM_CHAT_ID || DEFAULT_CHAT_ID).trim();
+  const siteUrl = (process.env.SITE_URL || DEFAULT_SITE_URL).trim().replace(/\/+$/, "") || DEFAULT_SITE_URL;
+
+  return (async () => {
+    let sent = 0;
+    let failed = 0;
+    for (const a of selected) {
+      const url = `${siteUrl}/news/${encodeURIComponent(a.slug)}/`;
+      const imagePath = a.image || "/images/news/derby-stadium-lights.jpg";
+      const imageUrl = /^https?:\/\//i.test(imagePath)
+        ? imagePath
+        : `${siteUrl}${imagePath.startsWith("/") ? "" : "/"}${imagePath}`;
+
+      const post = {
+        caption: [
+          `⚽ <b>${escapeText(a.title)}</b>`,
+          a.excerpt ? escapeText(a.excerpt) : "",
+          `🔗 للقراءة على موقع المدرج:\n${url}`,
+          `📢 تابعنا وشارك مع أصدقائك:\nhttps://t.me/SportNews2300`,
+        ].filter(Boolean).join("\n\n"),
+        imageUrl,
+        text: "",
+        disablePreview: false,
+      };
+      post.caption = post.caption.slice(0, 1024);
+      post.text = post.caption;
+
+      const res = await publishPost(post, { chatId, dryRun });
+      if (res.ok) {
+        sent++;
+        console.log(`${dryRun ? "معاينة لإرسال" : "تم إرسال"}: ${a.title}`);
+      } else {
+        failed++;
+        console.error(`تعذّر إرسال «${a.title}»: ${res.description}`);
+      }
+      await new Promise((r) => setTimeout(r, 400));
+    }
+
+    console.log(`انتهت العملية — عدد الرسائل المرسلة بنجاح: ${sent}`);
+    return { ok: failed === 0, sent, failed };
+  })();
+}
+
+function escapeText(str) {
+  return String(str || "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 }
 
-async function sendTelegramMessage(text) {
-  const token = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
-  const chatId = (process.env.TELEGRAM_CHAT_ID || "").trim();
+const invokedDirectly =
+  process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 
-  if (!token || !chatId) {
-    throw new Error(
-      "التوكن أو رقم القناة غير موجود في متغيرات البيئة. ضعهما في GitHub Secrets باسمي TELEGRAM_BOT_TOKEN و TELEGRAM_CHAT_ID."
-    );
-  }
-
-  try {
-    const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text,
-        parse_mode: "HTML",
-      }),
-      signal: AbortSignal.timeout(25000),
-    });
-
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      // الوصف القادم من Telegram لا يحتوي عادة على التوكن، لكن نؤمّن النص احتياطاً:
-      const safeDesc = String(data?.description || response.statusText).replaceAll(token, "[مخفي]");
-      throw new Error(`رفضت خدمة Telegram الطلب (HTTP ${response.status}): ${safeDesc}`);
+if (invokedDirectly) {
+  const parsed = parseNotifyArgs(process.argv.slice(2));
+  runNotify(parsed).then(
+    (r) => process.exit(r.ok ? 0 : 1),
+    (err) => {
+      console.error(`❌ خطأ: ${String(err?.message || err).replace(/bot\d+:[A-Za-z0-9_-]+/g, "bot[مخفي]")}`);
+      process.exit(1);
     }
-    return true;
-  } catch (err) {
-    const raw = err instanceof Error ? err.message : String(err);
-    throw new Error(raw.replaceAll(token, "[مخفي]"));
-  }
+  );
 }
-
-async function main() {
-  if (args.length === 0) {
-    console.log("لا توجد ملفات مقالات جديدة لإرسالها لقناة تيليجرام. (لم يحدث شيء خاطئ)");
-    process.exit(0);
-  }
-
-  const siteUrl = (process.env.SITE_URL || "").trim().replace(/\/+$/, "");
-  let failed = 0;
-  let sent = 0;
-
-  for (const item of args) {
-    const fullPath = resolveFile(item);
-    if (!fs.existsSync(fullPath)) {
-      console.error(`خطأ: ملف المقال غير موجود: ${item}`);
-      failed++;
-      continue;
-    }
-
-    const content = fs.readFileSync(fullPath, "utf8");
-    const meta = parseFrontmatter(content);
-
-    if (meta.draft) {
-      console.log(`تخطي: ${path.basename(fullPath)} هو ملف مسودة (draft: true) ولم يُنشر بعد.`);
-      continue;
-    }
-
-    const slug = path.basename(fullPath, ".md");
-    const articleUrl = /^https?:\/\//i.test(siteUrl) ? `${siteUrl}/news/${slug}` : "";
-
-    let message = `⚽ <b>${escapeHtml(meta.title || "خبر جديد من المدرج")}</b>`;
-    if (meta.excerpt) message += `\n\n${escapeHtml(meta.excerpt)}`;
-    if (articleUrl) message += `\n\n👉 <a href="${escapeHtml(articleUrl)}">اقرأ المقال كاملاً على الموقع</a>`;
-
-    try {
-      await sendTelegramMessage(message);
-      sent++;
-      console.log(`تم الإرسال بنجاح لقناتك: ${meta.title}`);
-      // فاصل بسيط لتجنب حدود الإرسال السريع في تيليجرام
-      await new Promise((r) => setTimeout(r, 350));
-    } catch (err) {
-      console.error(`تعذّر إرسال «${meta.title}»: ${err.message}`);
-      failed++;
-    }
-  }
-
-  if (failed > 0) {
-    console.error(`فشلت ${failed} عملية إرسال. راجع رسالة الخطأ أعلاه (تأكد أن البوت أُضيف كمشرف في القناة).`);
-    process.exit(1);
-  }
-
-  console.log(`انتهت العملية. عدد الرسائل المرسلة بنجاح: ${sent}`);
-}
-
-main().catch((err) => {
-  console.error("توقفت العملية بسبب خطأ غير متوقع:", err?.message || String(err));
-  process.exit(1);
-});

@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "node scripts/serve-static.mjs",
     "typecheck": "tsc --noEmit",
+    "test:telegram": "node scripts/test-telegram.mjs",
     "new-article": "node scripts/new-article.mjs"
   },
   "dependencies": {

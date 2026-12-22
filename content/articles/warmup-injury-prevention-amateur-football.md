@@ -7,6 +7,7 @@ author: "فريق تحرير المدرج"
 image: "/images/news/warmup-fitness-cones.jpg"
 imageAlt: "أقماع وأدوات تدريب كرة قدم على أرضية عشبية خضراء للإحماء"
 featured: false
+evergreen: true
 tags: ["معدات ولياقة", "الإحماء الرياضي", "الوقاية من الإصابات"]
 ---
 

@@ -7,6 +7,7 @@ author: "فريق تحرير المدرج"
 image: "/images/news/turf-boots-gear.jpg"
 imageAlt: "حذاء كرة قدم مناسب للملاعب العشب الصناعي (تورف) بجانب كرة قدم"
 featured: false
+evergreen: true
 tags: ["معدات ولياقة", "أحذية التورف", "دليل الشراء", "ملاعب الجولات"]
 ---
 

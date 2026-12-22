@@ -1,7 +1,11 @@
 name: نشر مقالات الموقع في قناة تيليجرام
 
+# يرسل المقالات الجديدة فور إضافتها في main مع حماية ذكية:
+# - لا يرسل شيئاً إن لم تضف TELEGRAM_BOT_TOKEN بعد في GitHub Secrets (ولا يفشل المشروع!).
+# - لا يرسل أكثر من مقال واحد في دفعة واحدة (--max=1) حتى لا يزعج المشتركين؛
+#   بقية المقالات التي تُضاف دفعة واحدة تدخل تلقائياً في جدول النشر المسائي اللطيف.
+
 on:
-  # التشغيل اليدوي بضغطة زر من صفحة Actions (مفيد لتجربة الإرسال لقناتك فوراً)
   workflow_dispatch:
     inputs:
       article_file:
@@ -10,7 +14,6 @@ on:
         default: ""
         type: string
 
-  # التلقائي عند إضافة ملف مقال جديد (.md) في الفرع الرئيسي main فقط
   push:
     branches:
       - main
@@ -19,6 +22,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: telegram-notify-new-articles
+  cancel-in-progress: false
 
 jobs:
   notify-channel:
@@ -31,7 +38,20 @@ jobs:
         with:
           fetch-depth: 2
 
+      - name: التأكد من وجود توكن البوت في الخزنة (بدون طباعته)
+        id: check
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          if [ -z "$TG_TOKEN" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=النشر في القناة غير مفعّل بعد::أضف سر TELEGRAM_BOT_TOKEN في Settings → Secrets and variables → Actions."
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: تجهيز قائمة المقالات المراد إرسالها
+        if: steps.check.outputs.ready == 'true'
         id: prepare
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -42,24 +62,22 @@ jobs:
             if [ -n "$MANUAL_INPUT" ]; then
               echo "$MANUAL_INPUT" >> "$GITHUB_OUTPUT"
             else
-              # إذا لم يحدد المالك ملفاً في الوضع اليدوي، نرسل أحدث مقال غير مسودة
               LATEST=$(ls -t content/articles/*.md | head -n 1)
               if [ -n "$LATEST" ]; then
                 echo "$LATEST" >> "$GITHUB_OUTPUT"
               fi
             fi
           else
-            # في التشغيل التلقائي نرسل فقط الملفات المضافة حديثاً (وليس المعدلة) لتجنب التكرار
             git diff --name-only --diff-filter=A HEAD~1 HEAD -- 'content/articles/*.md' >> "$GITHUB_OUTPUT" || true
           fi
           echo "EOF_FILES" >> "$GITHUB_OUTPUT"
 
-      - name: إرسال المقالات عبر سكربت آمن لا يكشف التوكن
-        if: steps.prepare.outputs.files != ''
+      - name: إرسال المقال عبر السكربت الآمن
+        if: steps.check.outputs.ready == 'true' && steps.prepare.outputs.files != ''
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          SITE_URL: ${{ vars.SITE_URL || github.event.repository.homepage }}
+          SITE_URL: ${{ vars.SITE_URL }}
           FILES_TO_SEND: ${{ steps.prepare.outputs.files }}
         run: |
-          node scripts/telegram-notify.mjs $FILES_TO_SEND
+          node scripts/telegram-notify.mjs --max=1 $FILES_TO_SEND
