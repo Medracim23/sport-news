@@ -1,0 +1,20 @@
+name: tmp-del236b-branch-only
+on:
+  push:
+    branches:
+      - arena/68c52dd3-sport-news
+    paths:
+      - ".github/workflows/tmp-del236b.yml"
+permissions:
+  contents: read
+jobs:
+  d:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: delete id 236 via Bot API
+        env:
+          T: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          C: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          curl -s -X POST "https://api.telegram.org/bot${T}/deleteMessage" -H "Content-Type: application/json" -d "{\"chat_id\":\"${C:-@SportNews2300}\",\"message_id\":236}" | python3 -c 'import sys,json; r=json.load(sys.stdin); print("RESULT_OK=", r.get("ok"))'
