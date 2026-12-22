@@ -704,47 +704,138 @@ export function truncateClean(text, maxChars) {
 
 export const CHANNEL_FOOTER = `📢 تابعنا وشارك مع أصدقائك:\n${CHANNEL_PUBLIC_URL}`;
 
+const NEWS_HEADER_LABELS = {
+  "world-results": "⚽ نتائج المباريات العالمية",
+  "world-transfer": "🔄 سوق الانتقالات والميركاتو",
+  "world-football": "🌍 الكرة العالمية",
+  "africa-caf": "🏆 الكرة الأفريقية",
+  "algeria-league": "🇩🇿 الكرة الجزائرية",
+  "algeria-stars": "🌟 نجوم الكرة والميركاتو",
+  "algeria-summary": "⚽ أخبار كرة القدم",
+};
+
 /**
- * يبني منشور خبر رياضي يحافظ على رابط النص عند التوجيه (Forward) في تيليجرام.
- * caption = وضع صورة معه (بحد أقصى ~980 حرفاً)، text = وضع نص فقط.
+ * تقسيم فقرات نصية خام (بدون HTML) إلى رسائل HTML متسلسلة دون قصّ الفقرات من منتصفها
+ * (إلا فقرة واحدة عملاقة نادرة أطول من حد رسالة تيليجرام نفسه فنقسمها على النص الخام قبل ترميز HTML!).
+ */
+function packParagraphsPlain(introPlainHtml, plainParagraphs, maxPlain, maxFirstPlain = maxPlain) {
+  const chunks = [];
+  let cur = introPlainHtml;
+  let budget = maxFirstPlain;
+
+  const flush = () => {
+    if (cur && cur.trim()) chunks.push(cur.trim());
+    cur = "";
+    budget = maxPlain;
+  };
+
+  for (const rawPara of plainParagraphs) {
+    let p = String(rawPara || "").trim();
+    if (!p) continue;
+    while (p.length > maxPlain - 120) {
+      let slice = p.slice(0, maxPlain - 150);
+      const end = Math.max(slice.lastIndexOf("."), slice.lastIndexOf("!"), slice.lastIndexOf("؟"));
+      if (end > Math.floor(maxPlain * 0.4)) slice = slice.slice(0, end + 1);
+      flush();
+      chunks.push(escapeHtml(slice.trim()));
+      p = p.slice(slice.length).trim();
+      budget = maxPlain;
+    }
+    if (!p) continue;
+    const esc = escapeHtml(p);
+    const candidate = cur ? `${cur}\n\n${esc}` : esc;
+    if (stripHtmlToPlain(candidate).length <= budget) {
+      cur = candidate;
+    } else {
+      flush();
+      if (stripHtmlToPlain(esc).length <= budget) cur = esc;
+      else chunks.push(esc);
+    }
+  }
+  if (cur) chunks.push(cur);
+  return chunks;
+}
+
+/**
+ * بناء منشور خبر كروي يحمل المتن الكامل للخبر مكتوباً داخل رسائل القناة نفسها!
+ * - ممنوع تماماً وضع «المصدر» أو «اقرأ التفاصيل» أو أي روابط لمواقع خارجية (RT، كووورة، سكاي...).
+ * - يُرسل مع صورة الخبر إن وُجدت: كابشن قصير (العنوان وبداية المتن ≤950 حرفاً مرئياً) يتبعه بقية المتن كاملاً في رسائل نصية متسلسلة.
+ * - وإن لم توجد صورة أو فشل إرسالها: يُرسل المتن الأول في text ثم بقية المتن في textExtras بلا أي تكرار أو سقوط لفقرات.
+ * - disablePreview = true دائماً حتى لا تظهر بطاقة معاينة لأي رابط.
  */
 export function composeNewsPost(item) {
-  const labels = {
-    "world-results": "⚽ نتائج مباريات الكرة العالمية",
-    "world-transfer": "🔄 سوق الانتقالات والميركاتو العالمي",
-    "world-football": "🌍 الكرة العالمية",
-    "africa-caf": "🏆 الكرة الأفريقية",
-    "algeria-league": "🇩🇿 الكرة الجزائرية",
-    "algeria-stars": "🌟 نجومنا والمنتخب",
-    "algeria-summary": "⚽ أخبار كروية",
-  };
-  const headerLine = labels[item.bucket] || "⚽ أخبار الكرة";
-  const sourceEsc = escapeHtml(item.sourceName || "المصدر");
-  const urlEsc = escapeHtml(cleanArticleUrl(item.link));
+  const headerLine = NEWS_HEADER_LABELS[item.bucket] || "⚽ أخبار الكرة العالمية";
+  const titlePlain = String(item.title || "").replace(/\s+/g, " ").trim();
+  const introPlainHtml = `${headerLine}\n\n<b>${escapeHtml(truncateClean(titlePlain, 200))}</b>`;
 
-  const compose = (summaryBudget, titleBudget) => {
-    const titleEsc = escapeHtml(truncateClean(item.title, titleBudget));
-    const sum = summaryBudget > 0 ? cleanSummary(item.summary, "", summaryBudget) : "";
-    let text = `${headerLine}\n\n<b>${titleEsc}</b>`;
-    if (sum) text += `\n\n${escapeHtml(sum)}`;
-    text += `\n\n📰 المصدر: ${sourceEsc} — <a href="${urlEsc}">اقرأ التفاصيل</a>`;
-    text += `\n\n${CHANNEL_FOOTER}`;
-    return text;
-  };
+  let paragraphs = Array.isArray(item.bodyParagraphs)
+    ? item.bodyParagraphs
+        .map((s) => String(s || "").replace(/https?:\/\/\S+/gi, "").replace(/\s+/g, " ").trim())
+        .filter((s) => s.length >= 20)
+    : [];
 
-  // تيليجرام يقيس حدّ 1024 حرفاً على النص المرئي بعد تفسير الوسوم (لا على طول رابط href الطويل!)
-  let caption = compose(400, 190);
-  for (const [sb, tb] of [[300, 175], [210, 155], [140, 130], [80, 105], [0, 80], [0, 40]]) {
-    if (stripHtmlToPlain(caption).length <= 980) break;
-    caption = compose(sb, tb);
+  // احتياط فقط لمنشورات تجريبية بلا متن صفحة
+  if (paragraphs.length === 0) {
+    const s = cleanSummary(item.summary || "", "", 1200)
+      .replace(/https?:\/\/\S+/gi, "")
+      .replace(/المصدر\s*:[^\n.]*/g, "")
+      .trim();
+    if (s) paragraphs = [s];
   }
 
+  // 1) مسار الصورة: كابشن ≤940 حرفاً مرئياً ثم الفقرات المتبقية بالكامل
+  let capText = introPlainHtml;
+  let capUsed = 0;
+  for (const p of paragraphs) {
+    const cand = `${capText}\n\n${escapeHtml(p)}`;
+    if (stripHtmlToPlain(cand).length <= 940) {
+      capText = cand;
+      capUsed++;
+    } else {
+      break;
+    }
+  }
+  let photoExtrasPlain = capUsed > 0 ? paragraphs.slice(capUsed) : paragraphs;
+  if (capUsed === 0 && paragraphs[0]) {
+    const firstPlain = paragraphs[0].slice(0, 780);
+    const end = Math.max(firstPlain.lastIndexOf("."), firstPlain.lastIndexOf("؟"), firstPlain.lastIndexOf("!"));
+    const leadPart = (end > 150 ? firstPlain.slice(0, end + 1) : firstPlain).trim();
+    capText = `${introPlainHtml}\n\n${escapeHtml(leadPart)}`;
+    // نُرسل الفقرة الأولى كاملة في أول رسالة متابعة حتى لا تضيع بقية تفاصيلها
+    photoExtrasPlain = paragraphs;
+  }
+  const photoExtras = packParagraphsPlain("", photoExtrasPlain, 3600);
+
+  // 2) مسار النص فقط: العنوان + أول الفقرات ثم بقية الفقرات بترتيبها الصحيح
+  const textChain = packParagraphsPlain(introPlainHtml, paragraphs, 3600);
+
   return {
-    caption,
+    caption: capText,
     imageUrl: item.imageUrl || "",
-    text: caption,
-    // عند وجود صورة مباشرة نرسلها بـsendPhoto؛ وعند عدم وجودها نرسل النص مع معاينة رابط كبيرة تُظهر صورة الخبر الأصلية (og:image)
-    disablePreview: Boolean(item.imageUrl),
+    text: textChain[0] || introPlainHtml,
+    photoExtras,
+    textExtras: textChain.slice(1),
+    extraTexts: textChain.slice(1),
+    disablePreview: true,
+  };
+}
+
+/**
+ * منشور تصريح حقيقي للاعبين أو المدربين كما ورد في متن الخبر (بلا اختلاق ولا روابط خارجية).
+ */
+export function composeStatementPost(statementText, imageUrl = "") {
+  const clean = String(statementText || "")
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const safe = escapeHtml(truncateClean(clean, 3300));
+  const full = `🎙️ تصريحات اللاعبين والمدربين\n\n${safe}`;
+  return {
+    caption: full,
+    imageUrl: "",
+    text: full,
+    extraTexts: [],
+    disablePreview: true,
   };
 }
 
@@ -839,12 +930,15 @@ export async function telegramApi(method, payload, options = {}) {
     return { ok: false, status: 0, description: "TELEGRAM_BOT_TOKEN غير موجود في متغيرات البيئة." };
   }
   const url = `https://api.telegram.org/bot${token}/${method}`;
+  const ac = new AbortController();
+  const timeoutMs = options.timeoutMs || 30000;
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(options.timeoutMs || 30000),
+      signal: ac.signal,
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.ok) return { ok: true, data: data.result, status: res.status };
@@ -853,68 +947,100 @@ export async function telegramApi(method, payload, options = {}) {
   } catch (err) {
     const msg = sanitizeErrorMessage(err instanceof Error ? err.message : String(err), token);
     return { ok: false, status: 0, description: msg };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /**
- * ينشر منشوراً (صورة + نص وصفي، أو نص فقط عند فشل الصورة تلقائياً).
- * لا يرسل شيئاً في وضع dryRun ويكفي أن يعيد الخطة.
+ * ينشر منشوراً (صورة + كابشن متبوع برسائل المتن المتبقية، أو رسائل نصية متسلسلة عند غياب الصورة).
+ * لا يرسل شيئاً في وضع dryRun. ولا يُرجع ok=true إلا إذا نجح الإرسال الأساسي للمنشور.
+ * معاينة الروابط تُضبط عبر post.disablePreview (وفي منشورات الأخبار مُعطّلة دائماً).
  */
 export async function publishPost(post, { chatId, dryRun = false } = {}) {
   const targetChat = (chatId || process.env.TELEGRAM_CHAT_ID || DEFAULT_CHAT_ID).trim();
 
   if (dryRun) {
-    return { ok: true, method: "dry-run", previewMode: post.imageUrl ? "photo (معاينة)" : "text (معاينة)" };
+    return { ok: true, method: "dry-run", previewMode: post.imageUrl ? "photo (معاينة)" : "text (معاينة)", messagesSent: 0 };
   }
 
+  const disablePreview = post.disablePreview !== false ? true : false;
+  // ما طلبناه للمستخدم: لا معاينة رابط لمنشورات الأخبار أبداً (disablePreview = true لها دائماً).
+  const showPreview = !disablePreview;
+  const previewOpts = showPreview
+    ? { is_disabled: false, prefer_large_media: true, show_above_text: true }
+    : { is_disabled: true };
+
+  async function sendTextChunk(htmlStr) {
+    const raw = String(htmlStr || "").trim();
+    if (!raw) return { ok: true, skipped: true };
+    const plain = stripHtmlToPlain(raw);
+    const safeHtml = plain.length <= 3900 ? raw : escapeHtml(plain.slice(0, 3800));
+
+    let msgRes = await telegramApi("sendMessage", {
+      chat_id: targetChat,
+      text: safeHtml,
+      parse_mode: "HTML",
+      link_preview_options: previewOpts,
+    });
+
+    if (!msgRes.ok && !disablePreview) {
+      msgRes = await telegramApi("sendMessage", {
+        chat_id: targetChat,
+        text: safeHtml,
+        parse_mode: "HTML",
+        link_preview_options: { is_disabled: true },
+      });
+    }
+    if (!msgRes.ok) {
+      msgRes = await telegramApi("sendMessage", {
+        chat_id: targetChat,
+        text: plain.slice(0, 3900),
+        link_preview_options: { is_disabled: true },
+      });
+    }
+    return msgRes;
+  }
+
+  let messagesSent = 0;
   let lastPhotoError = "";
-  if (post.imageUrl && stripHtmlToPlain(post.caption).length <= 1024) {
+  let sentPhotoOk = false;
+  let photoMessageId;
+
+  if (post.imageUrl && stripHtmlToPlain(post.caption || "").length <= 1024) {
     const photoRes = await telegramApi("sendPhoto", {
       chat_id: targetChat,
       photo: post.imageUrl,
       caption: post.caption,
       parse_mode: "HTML",
     });
-    if (photoRes.ok) return { ok: true, method: "sendPhoto", messageId: photoRes.data?.message_id };
-    lastPhotoError = photoRes.description || "";
-    console.log(`ℹ️ تعذّر إرسال الصورة (${lastPhotoError}) — سيتم إرسال المنشور كنص مرتب بدلاً منها.`);
+    if (photoRes.ok) {
+      sentPhotoOk = true;
+      photoMessageId = photoRes.data?.message_id;
+      messagesSent = 1;
+    } else {
+      lastPhotoError = photoRes.description || "";
+      console.log(`ℹ️ تعذّر إرسال الصورة (${lastPhotoError}) — سيتم إرسال المتن كاملاً كنص مرتب بدلاً منها.`);
+    }
   }
 
-  // حماية طول رسالة النص (حد تيليجرام 4096 حرفاً بعد تفسير الوسوم) دون كسر الوسوم
-  const plainBody = stripHtmlToPlain(post.text);
-  const safeText = plainBody.length <= 3900 ? post.text : escapeHtml(plainBody.slice(0, 3700));
-  const showPreview = !post.disablePreview || Boolean(post.imageUrl);
-
-  // المستوى 1 من النص: منسّق مع معاينة رابط كبيرة (صورة og:image الحقيقية للخبر)
-  const primaryMsg = {
-    chat_id: targetChat,
-    text: safeText,
-    parse_mode: "HTML",
-    link_preview_options: showPreview
-      ? { is_disabled: false, prefer_large_media: true, show_above_text: true }
-      : { is_disabled: true },
-  };
-  let msgRes = await telegramApi("sendMessage", primaryMsg);
-
-  // المستوى 2: نص منسق دون معاينة روابط نهائياً (إن رفض خيار المعاينة أو بطاقة الرابط)
-  if (!msgRes.ok) {
-    msgRes = await telegramApi("sendMessage", {
-      chat_id: targetChat,
-      text: safeText,
-      parse_mode: "HTML",
-      link_preview_options: { is_disabled: true },
-    });
+  if (sentPhotoOk) {
+    const photoExtras = Array.isArray(post.photoExtras) ? post.photoExtras : (Array.isArray(post.extraTexts) ? post.extraTexts : []);
+    for (let i = 0; i < photoExtras.length; i++) {
+      await sleepMs(700);
+      const r = await sendTextChunk(photoExtras[i]);
+      if (r.ok) messagesSent++;
+      else console.log(`ℹ️ تنبيه: تعذّر إرسال جزء متابعة من المتن (${r.description || ""})`);
+    }
+    return { ok: true, method: "sendPhoto", messageId: photoMessageId, messagesSent };
   }
 
-  // المستوى 3: نص عادي خالص بلا parse_mode (ضمان نجاح الرسالة حتى لو تعثر رابط أو وسم)
-  if (!msgRes.ok) {
-    msgRes = await telegramApi("sendMessage", {
-      chat_id: targetChat,
-      text: plainBody.slice(0, 3800),
-      link_preview_options: { is_disabled: true },
-    });
-  }
-
+  const textExtras = Array.isArray(post.textExtras) ? post.textExtras : (Array.isArray(post.extraTexts) ? post.extraTexts : []);
+  const msgRes = await sendTextChunk(post.text);
   if (!msgRes.ok) {
     const d = msgRes.description || "فشل غير معروف في sendMessage";
     return {
@@ -923,5 +1049,15 @@ export async function publishPost(post, { chatId, dryRun = false } = {}) {
       status: msgRes.status || 0,
     };
   }
-  return { ok: true, method: "sendMessage", messageId: msgRes.data?.message_id };
+  messagesSent++;
+  const firstMessageId = msgRes.data?.message_id;
+
+  for (let i = 0; i < textExtras.length; i++) {
+    await sleepMs(700);
+    const r = await sendTextChunk(textExtras[i]);
+    if (r.ok) messagesSent++;
+    else console.log(`ℹ️ تنبيه: تعذّر إرسال جزء متابعة من النص (${r.description || ""})`);
+  }
+
+  return { ok: true, method: "sendMessage", messageId: firstMessageId, messagesSent };
 }

@@ -1,13 +1,15 @@
 name: النشر التلقائي الدائم لقناة Sport News
 
-# يعمل مجاناً تماماً على خوادم GitHub دون الحاجة لفتح الموقع أو الدردشة.
-# النبضة الرئيسية: كل 20 دقيقة على مدار الساعة (72 دورة مراقبة في اليوم، ليلاً ونهاراً، بلا سقف يومي للأخبار الجديدة).
-# في كل دورة يفحص المصادر الكروية العربية المتخصصة وينشر كل خبر ونتيجة وميركاتو جديد غير منشور (بلا تكرار ولا اختلاق أخبار).
-# تنبيه: جدولة GitHub المجانية قد تتأخر من 5 إلى 20 دقيقة عن الموعد في أوقات الذروة، هذا طبيعي وليس عطلاً.
+# يعمل مجاناً تماماً على خوادم GitHub دون الحاجة لفتح الموقع أو الدردشة (المستودع عام والدقائق مجانية بلا سقف).
+# النبضة الرئيسية: كل 10 دقائق على مدار الساعة (144 دورة مراقبة في اليوم، ليلاً ونهاراً):
+#   • أخبار الكرة العالمية مكتوبة كاملةً داخل رسائل القناة (بلا روابط مواقع خارجية ولا «اقرأ التفاصيل»).
+#   • التشكيلات الأساسية الرسمية قبل انطلاق المباريات فور توفرها.
+#   • الأهداف والمسجلون والبطاقات وحالات التسلل وقرارات حكم الفيديو وتصريحات اللاعبين والمدربين.
+# تنبيه بصدق: جدولة GitHub المجانية قد تتأخر بضع دقائق عن الموعد في أوقات الذروة، هذا طبيعي وليس عطلاً.
 
 on:
   schedule:
-    - cron: "*/20 * * * *"
+    - cron: "*/10 * * * *"
     # جدولة منفصلة مرة يومياً لمهمة الحفاظ على تفعيل الجدولة الشهرية حتى لا تضيع موارد الدورات الإخبارية
     - cron: "17 3 * * *"
 
@@ -25,9 +27,9 @@ on:
           - tip
           - article
       max_news:
-        description: "عدد الأخبار القصوى في الجولة اليدوية الواحدة (من 1 إلى 10، في الجدولة التلقائية حتى 5 أخبار جديدة كل 20 دقيقة)"
+        description: "عدد الأخبار القصوى في الجولة (من 1 إلى 10، في الجدولة التلقائية حتى 4 أخبار كاملة كل 10 دقائق + المباريات المباشرة)"
         required: false
-        default: "4"
+        default: "3"
         type: string
       article_slug:
         description: "اختياري: اسم مقال محدد من موقعك لإرساله الآن (مثال: usma-mca-algiers-derby-dec25-2026)"
@@ -49,9 +51,9 @@ concurrency:
 
 jobs:
   publish:
-    if: github.event_name != 'schedule' || github.event.schedule == '*/20 * * * *'
+    if: github.event_name != 'schedule' || github.event.schedule == '*/10 * * * *'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 9
 
     steps:
       - name: جلب كود المشروع والمقالات
@@ -65,10 +67,11 @@ jobs:
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           IS_DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         run: |
-          echo "dry=$IS_DRY" >> "$GITHUB_OUTPUT"
+          IS_DRY_LOWER=$(printf "%s" "$IS_DRY" | tr '[:upper:]' '[:lower:]')
+          echo "dry=$IS_DRY_LOWER" >> "$GITHUB_OUTPUT"
           if [ -n "$TG_TOKEN" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
-          elif [ "$IS_DRY" = "true" ]; then
+          elif [ "$IS_DRY_LOWER" = "true" ]; then
             # المعاينة لا تتطلب توكن أصلاً — تساعدك على تجربة البوت بحرية!
             echo "ready=true" >> "$GITHUB_OUTPUT"
             echo "وضع المعاينة مفعّل — لن يُرسل أي شيء إلى القناة."
@@ -95,7 +98,7 @@ jobs:
           SITE_URL: ${{ vars.SITE_URL }}
           STATE_FILE: .cache/telegram-state.json
           MODE_INPUT: ${{ inputs.mode || 'auto' }}
-          MAX_NEWS_INPUT: ${{ inputs.max_news || '4' }}
+          MAX_NEWS_INPUT: ${{ inputs.max_news || '3' }}
           ARTICLE_INPUT: ${{ inputs.article_slug || '' }}
           DRY_INPUT: ${{ inputs.dry_run }}
           EVENT_NAME: ${{ github.event_name }}
@@ -103,8 +106,8 @@ jobs:
           mkdir -p .cache
           ARGS=()
           if [ "$EVENT_NAME" = "schedule" ]; then
-            # في الجدولة الدائمة (كل 20 دقيقة) ننشر دفعة الأخبار العالمية الجديدة فقط حتى 5 أخبار في الجولة
-            ARGS+=(--mode=auto --max-news=5)
+            # في الجدولة الدائمة (كل 10 دقائق) ننشر حتى 4 أخبار كاملة المتن + التشكيلات وأحداث المباريات الحية
+            ARGS+=(--mode=auto --max-news=4)
           else
             ARGS+=(--mode="$MODE_INPUT")
             if [ "$MODE_INPUT" != "tip" ] && [ "$MODE_INPUT" != "article" ] && [ -z "$ARTICLE_INPUT" ]; then
@@ -117,10 +120,17 @@ jobs:
           if [ -n "$ARTICLE_INPUT" ]; then
             ARGS=(--article="$ARTICLE_INPUT")
           fi
-          if [ "$DRY_INPUT" = "true" ] || [ "$DRY_INPUT" = "True" ]; then
+          DRY_LOWER=$(printf "%s" "$DRY_INPUT" | tr '[:upper:]' '[:lower:]')
+          if [ "$DRY_LOWER" = "true" ]; then
             ARGS+=(--dry-run)
           fi
           node scripts/telegram-autopost.mjs "${ARGS[@]}"
+
+      - name: قراءة الرسائل الحقيقية المنشورة في @SportNews2300 للتحقق (للتشغيل اليدوي الحقيقي فقط، قراءة فقط)
+        if: github.event_name == 'workflow_dispatch' && steps.check.outputs.dry != 'true'
+        timeout-minutes: 2
+        continue-on-error: true
+        run: node scripts/verify-live-channel.mjs
 
       - name: حفظ الذاكرة المحدّثة لتستخدمها الجدولة القادمة (حتى لو نجح جزء من الدفعة قبل خطأ طارئ)
         if: always() && steps.check.outputs.ready == 'true' && steps.check.outputs.dry != 'true'
