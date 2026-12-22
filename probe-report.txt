@@ -1,0 +1,111 @@
+
+### الساعة الآن على Runner
+2026-12-22T02:15:12.026Z
+
+### مباريات pre في 22 ديسمبر في كل البطولات المجرّبة (وقتها بالدقائق من الآن)
+por.1 | بعد 990 دقيقة | 2026-12-22T18:45Z | Braga × Académico de Viseu
+por.1 | بعد 1110 دقيقة | 2026-12-22T20:45Z | Sporting CP × Estoril
+
+### أقرب مباريات pre في 96 ساعة القادمة من كافة scoreboard العامة
+لا شيء
+
+### تشكيلة قبل البداية (por.1 بعد 990 د: Braga × Académico de Viseu)
+Braga: roster.length=0 starters=0 posType=undefined posVal=undefined sampleStarters=
+Académico de Viseu: roster.length=0 starters=0 posType=undefined posVal=undefined sampleStarters=
+boxscore.players: لا يوجد
+keys في summary: boxscore,format,gameInfo,lastFiveGames,leaders,broadcasts,pickcenter,odds,hasOdds,rosters,news,header,wallclockAvailable,meta,standings
+
+### تشكيلة قبل البداية (por.1 بعد 1110 د: Sporting CP × Estoril)
+Sporting CP: roster.length=0 starters=0 posType=undefined posVal=undefined sampleStarters=
+Estoril: roster.length=0 starters=0 posType=undefined posVal=undefined sampleStarters=
+boxscore.players: لا يوجد
+keys في summary: boxscore,format,gameInfo,lastFiveGames,leaders,broadcasts,pickcenter,odds,hasOdds,rosters,news,header,wallclockAvailable,meta,seasonseries,standings
+
+### جميع أنواع keyEvents الموجودة عبر عدة مباريات (14 نوعاً)
+Kickoff | Yellow Card | Start Delay | End Delay | Substitution | Goal | Halftime | Start 2nd Half | Goal - Header | End Regular Time | Penalty - Scored | Red Card | Own Goal | Goal - Free-kick
+
+### هيكل كائن commentary[0]
+{"keys":["sequence","time","text"],"time":{"value":0,"displayValue":""},"text":"Lineups are announced and players are warming up."}
+
+### مثال حالات التسلل من commentary (مع id والحقل الزمني)
+time=53' id=undefined text=Offside, Brighton and Hove Albion. Pascal Struijk is caught offside.
+time=67' id=undefined text=Offside, Brighton and Hove Albion. Charalampos Kostoulas is caught offside.
+time=90'+1' id=undefined text=Offside, Brighton and Hove Albion. Georginio Rutter is caught offside.
+
+### الأهداف الملغية وقرارات VAR في commentary
+eng.1 time=18' text=GOAL OVERTURNED BY VAR: Dan Ndoye (Nottingham Forest) scores but the goal is ruled out after a VAR review.
+eng.1 time=18' text=VAR Decision: No Goal Nottingham Forest 0-0 Everton.
+eng.1 time=48' text=GOAL OVERTURNED BY VAR: Danny Welbeck (Chelsea) scores but the goal is ruled out after a VAR review.
+eng.1 time=50' text=VAR Decision: No Goal Chelsea 0-2 Aston Villa.
+eng.1 time=74' text=GOAL OVERTURNED BY VAR: João Pedro (Chelsea) scores but the goal is ruled out after a VAR review.
+eng.1 time=75' text=VAR Decision: No Goal Chelsea 0-2 Aston Villa.
+ita.1 time=57' text=GOAL OVERTURNED BY VAR: Giovanni Simeone (Torino) scores but the goal is ruled out after a VAR review.
+ita.1 time=57' text=VAR Decision: No Goal Torino 1-0 Cagliari.
+ger.1 time=61' text=GOAL OVERTURNED BY VAR: Lukas Kübler (Freiburg) scores but the goal is ruled out after a VAR review.
+ger.1 time=61' text=VAR Decision: No Goal Freiburg 1-1 Stuttgart.
+
+### الأهداف الملغية وقرارات VAR في keyEvents
+eng.1 type="Penalty - Scored" (penalty---scored) id=56657451 min=45'+4' scoringPlay=true text=Goal! Arsenal 2, Manchester United 1. Bruno Fernandes (Manchester United) converts the penalty with a right footed shot to the bottom right corner.
+eng.1 type="Substitution" (substitution) id=56678954 min=80' scoringPlay=false text=Substitution, Chelsea. Valentín Barco replaces Pep Chavarría.
+esp.1 type="Substitution" (substitution) id=56654175 min=58' scoringPlay=false text=Substitution, Celta Vigo. Ferran Jutglà replaces Hugo Álvarez.
+esp.1 type="Penalty - Scored" (penalty---scored) id=56665348 min=90'+1' scoringPlay=true text=Goal! Getafe 1, Levante 0. Enes Ünal (Getafe) converts the penalty with a right footed shot to the bottom right corner.
+esp.1 type="Penalty - Scored" (penalty---scored) id=56668296 min=20' scoringPlay=true text=Goal! Deportivo de A Coruña 0, Real Madrid 1. Kylian Mbappé (Real Madrid) converts the penalty with a right footed shot to the top right corner.
+esp.1 type="Substitution" (substitution) id=56678442 min=61' scoringPlay=false text=Substitution, Real Betis. Álvaro Fidalgo replaces Isco.
+esp.1 type="Substitution" (substitution) id=56679099 min=80' scoringPlay=false text=Substitution, Athletic Club. Mikel Jauregizar replaces Robert Navarro.
+ita.1 type="Penalty - Scored" (penalty---scored) id=56631882 min=66' scoringPlay=true text=Goal! Fiorentina 1, Bologna 2. Roberto Piccoli (Bologna) converts the penalty with a right footed shot to the centre of the goal.
+ita.1 type="Penalty - Scored" (penalty---scored) id=56640195 min=31' scoringPlay=true text=Goal! Torino 1, Cagliari 0. Rolando Mandragora (Torino) converts the penalty with a left footed shot to the centre of the goal.
+ita.1 type="Yellow Card" (yellow-card) id=56646871 min=63' scoringPlay=false text=Gustavo Varela (Monza) is shown the yellow card for excessive celebration.
+ita.1 type="Substitution" (substitution) id=56650032 min=85' scoringPlay=false text=Substitution, Monza. Adam Bakoune replaces Gustavo Varela.
+ita.1 type="Penalty - Scored" (penalty---scored) id=56668572 min=40' scoringPlay=true text=Goal! Atalanta 1, Napoli 1. Franck Kessie (Atalanta) converts the penalty with a right footed shot to the bottom right corner.
+ksa.1 type="Penalty - Scored" (penalty---scored) id=56674436 min=29' scoringPlay=true text=Yannick Carrasco (Al Shabab) Penalty - Scored at 29'
+tur.1 type="Substitution" (substitution) id=56658087 min=72' scoringPlay=false text=Dal Varesanovic (Caykur Rizespor) Substitution at 72'
+
+### مقال RT كروي: ثنائية أليسون تقود أستون فيلا "المنقوص" إلى الفوز على تشيلسي
+HTTP=200 | desc RSS=تغلب نادي أستون فيلا على مضيفه تشيلسي بهدفين دون رد مساء الاثنين، على ملعب "ستامفورد بريدج"، ضمن منافسات الجولة الـ16 من الدوري الإنجليزي الممتاز، رغم
+طريقة المرساة: anchorIdx=49 (إجمالي فقرات p=59) عدد فقرات متسلسلة=9
+النص المستخرج بالمرساة:
+تغلب نادي أستون فيلا على مضيفه تشيلسي بهدفين دون رد مساء الاثنين، على ملعب "ستامفورد بريدج"، ضمن منافسات الجولة الـ16 من الدوري الإنجليزي الممتاز، رغم إكماله المباراة بعشرة لاعبين.
+---
+وسجل البرازيلي إدوارد أليسون هدفي أستون فيلا في الشوط الأول، حيث افتتح التسجيل في الدقيقة التاسعة بضربة رأس من مسافة قريبة إثر عرضية من يوهان مانزامبي، قبل أن يضيف الهدف الثاني في الدقيقة 37.
+---
+أليسون ينقضّ على عرضية يوهان مانزامبي ويمنح أستون فيلا التقدم أمام تشلسي! ⚽️🔥 #الدوري_الإنجليزي_الممتاز https://t.co/jEvHfovWgR
+---
+أليسون يستغل الكرة المرتدة ويوقّع على ثنائيته في شباك تشلسي! 🔥⚽️ #الدوري_الإنجليزي_الممتاز https://t.co/f9bsEVA6ue
+---
+وحافظ فريق المدرب الإسباني أوناي إيمري على تقدمه رغم طرد جواو غوميز في الدقيقة 55، فيما ألغت تقنية حكم الفيديو هدفين لتشيلسي بداعي التسلل.
+---
+ورفع أستون فيلا رصيده إلى 25 نقطة، ليتقدم إلى المركز السابع، بينما تجمد رصيد تشيلسي عند 23 نقطة ليتراجع إلى المرتبة العاشرة.
+---
+المصدر: روسيا اليوم (RT)
+---
+تكبد فريق ليفربول هزيمة ساحقة على مضيفه تشيلسي (0-3) في المباراة التي جمعتهما اليوم السبت، وذلك في إطار منافسات الجولة الرابعة عشرة من الدوري الإنجليزي الممتاز لكرة القدم.
+---
+افترق أرسنال وضيفه مانشستر سيتي على التعادل الإيجابي 2-2 في قمة مباريات الجولة الـ12 من الدوري الإنجليزي الممتاز اليوم الأحد، لتبقى معطيات الصراع على الصدارة دون تغيير يذكر.
+
+طريقة article__text (غير موجودة): -
+
+### مقال RT كروي: 8 أهداف في تعادل مثير بين الاتحاد والشباب بدوري "روشن"
+HTTP=200 | desc RSS=تعادل الاتحاد مع الشباب بنتيجة 4-4 مساء الاثنين، في مباراة مؤجلة من الجولة التاسعة للدوري السعودي للمحترفين "روشن"، شهدت تسجيل هدفين في الدقيقة 90 وال
+طريقة المرساة: anchorIdx=49 (إجمالي فقرات p=60) عدد فقرات متسلسلة=10
+النص المستخرج بالمرساة:
+تعادل الاتحاد مع الشباب بنتيجة 4-4 مساء الاثنين، في مباراة مؤجلة من الجولة التاسعة للدوري السعودي للمحترفين "روشن"، شهدت تسجيل هدفين في الدقيقة 90 والوقت بدل الضائع.
+---
+وافتتح جوش براونهيل التسجيل للشباب في الدقيقة الرابعة، قبل أن يعادل ستيفن بيرغوين النتيجة للاتحاد في الدقيقة 13.
+---
+تقدّم شبابي أربع مرات، وعودة اتحادية في كل مرة، في الكلاسيكو الأكثر تسجيلًا للأهداف بينهما في تاريخ دوري المحترفين! 🔥 عِش إثارة الكلاسيكو التاريخي، وشاهد الأهداف الثمانية 📽️ #الاتحاد_الشباب | #دوري_روشن_السعودي https://t.co/ePk0kHavBk
+---
+وأعاد يانيك كاراسكو التقدم للشباب من ركلة جزاء في الدقيقة 29، ورد يوسف النصيري بهدف التعادل في الدقيقة 32.
+---
+وقبل نهاية الشوط الأول، سجل روجر مارتينيز الهدف الثالث للشباب في الدقيقة 44، وأدرك صالح الشهري التعادل للاتحاد في الدقيقة 88، لكن كاراسكو سجل هدفه الشخصي الثاني والرابع للشباب في الدقيقة 90.
+---
+وفي الدقيقة الرابعة من الوقت بدل الضائع، سجل جورج إلينخينا هدف التعادل للاتحاد.
+---
+ورفع الاتحاد رصيده إلى 33 نقطة في المركز الخامس، بفارق 10 نقاط عن الهلال المتصدر، فيما بلغ رصيد الشباب 24 نقطة في المركز السادس.
+---
+المصدر: روسيا اليوم (RT)
+---
+انفرد الهلال بصدارة الدوري السعودي للمحترفين "روشن" بعد فوزه على مضيفه الرياض بنتيجة 4-0 اليوم الاثنين، في مباراة مؤجلة من الجولة التاسعة.
+---
+يلتقي النصر والأهلي بعد غد الأربعاء على استاد جابر الأحمد الدولي في الكويت، في نهائي كأس السوبر السعودي لكرة القدم 2026.
+
+طريقة article__text (غير موجودة): -
