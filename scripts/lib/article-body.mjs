@@ -313,26 +313,21 @@ export function extractArticleParagraphs(html, item = {}) {
   }
 
   if (host.includes("kooora.com") || host.includes("footballco.com") || /كووورة/.test(item.sourceName || "")) {
-    // بنية كووورة الحقيقية: متن الخبر يأتي قبل <div class="fco-without-article-body"> الذي يضم <section class="fco-author-bio"> (بطاقة تعريف الكاتب)
-    // وأي روابط مقالات سابقة. نقصّ الصفحة عند بداية هذا الحاوي بعد إزالة بطاقة الكاتب من الأصل لضمان عدم ابتلاع outerArticleScope لها.
-    let bodyHtml = cleanHtml.replace(
+    // بنية كووورة الحقيقية (مقاسة من HTML الفعلي): فقرات الخبر الحقيقية داخل <article> (تمرّ داخل fco-without-article-body أيضاً)،
+    // وبعدها في نهاية <article> <section class="fco-author-bio"> تحمل سيرة الكاتب. نزيل قسم fco-author-bio وحده ونبقي </article> سليماً.
+    const cleanWithoutBio = cleanHtml.replace(
       /<section\b[^>]*class="[^"]*fco-author-bio[^"]*"[^>]*>[\s\S]*?<\/section>/gi,
       " "
     );
-    const slotCut = bodyHtml.search(
-      /class="[^"]*fco-without-article-body|class="[^"]*fco-end-of-article-slot|class="[^"]*fco-author-bio/i
-    );
-    if (slotCut > 0) bodyHtml = bodyHtml.slice(0, slotCut);
-
-    const scope = outerArticleScope(bodyHtml);
+    const scope = outerArticleScope(cleanWithoutBio);
     const allParas = collectParagraphTags(scope).filter((p) => !p.isLinkHeavy);
-    // شبكة أمان نصية: نقطع المجموع عند أول سطر من بطاقة الكاتب التعريفية أسفل المقال حتى لا تتسلّل سيرته ولا تشكيلته المفضلة ولا حساباته
+    // شبكة أمان نصية: نقطع عند أول فقرة من بطاقة الكاتب التعريفية في حال غيّر الموقع الكلاس يوماً
     const bioIdx = allParas.findIndex(
       (p) => KOOORA_BIO_START_RE.test(p.text) || AUTHOR_BIO_TAIL_RE.test(p.text)
     );
     const paras = bioIdx >= 0 ? allParas.slice(0, bioIdx) : allParas;
     const clean = dedupAndClean(paras, { minLen: 35, title: item.title });
-    return clean.length >= 2 ? clean : longestParagraphBlockFallback(bodyHtml, item);
+    return clean.length >= 2 ? clean : longestParagraphBlockFallback(cleanWithoutBio, item);
   }
 
   if (host.includes("skynewsarabia.com") || /سكاي نيوز/.test(item.sourceName || "")) {

@@ -1,4 +1,4 @@
-name: قياس إحداثيات متن كووورة مقابل فواصلها (مؤقت للقراءة فقط)
+name: اختبار fetchArticleBody الحقيقي على 10 مقالات كووورة (مؤقت)
 
 on:
   push:
@@ -11,26 +11,40 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
-      - name: قياس الفهارس الدقيقة في HTML الخام
+      - name: جلب كود الفرع الحالي
+        uses: actions/checkout@v4
+
+      - name: اختبار دالة الإنتاج الفعلية fetchArticleBody على كووورة
         run: |
           node --input-type=module <<'EOF'
+          import { fetchArticleBody, runPool } from "./scripts/lib/article-body.mjs";
           const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-          const url = "https://www.kooora.com/%D9%83%D8%B1%D8%A9-%D9%82%D8%AF%D9%85/%D8%A3%D8%AE%D8%A8%D8%A7%D8%B1/%D8%A7%D9%94%D8%B3%D8%AA%D9%88%D9%86-%D9%81%D9%8A%D9%84%D8%A7-%D9%8A%D9%88%D9%82%D8%B8-%D8%B0%D9%83%D8%B1%D9%89-%D8%B9%D9%85%D8%B1%D9%87%D8%A7-66-%D8%B9%D8%A7%D9%85%D9%8B%D8%A7-%D9%81%D9%8A-%D8%B3%D8%AA%D8%A7%D9%85%D9%81%D9%88%D8%B1%D8%AF-%D8%A8%D8%B1%D9%8A%D8%AF%D8%AC/blt7495d59133f73783?utm_medium=feed&utm_id=6p5bsxot7te8yick&utm_source_platform=none&utm_source=none_ar";
-          const r = await fetch(url, { headers: { "User-Agent": UA, Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "Accept-Language": "ar,ar-DZ;q=0.9" } });
-          const html = (await r.text()).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ");
-          const firstArt = html.search(/<article\b/i);
-          const lastArtEnd = html.toLowerCase().lastIndexOf("</article>");
-          const withoutIdx = html.indexOf("fco-without-article-body");
-          const artBodyIdx = html.indexOf("fco-article-body");
-          const bioSecIdx = html.search(/<section[^>]*fco-author-bio/);
-          const pRealIdx = html.indexOf("انتظر أستون فيلا أكثر من ستة عقود");
-          const pLastIdx = html.indexOf("على الجانب الآخر، عاش أستون فيلا");
-          const coords = `totalLen=${html.length} first<article>=${firstArt} last</article>=${lastArtEnd} fco-article-body=${artBodyIdx} fco-without-article-body=${withoutIdx} <section fco-author-bio=${bioSecIdx} pReal(انتظر أستون)=${pRealIdx} pLast(على الجانب)=${pLastIdx}`;
-          console.log(`::notice title=الإحداثيات الدقيقة::${coords}`);
-          console.log(`::notice title=HTML حول أول فقرة حقيقية::${html.slice(Math.max(0, pRealIdx - 700), pRealIdx + 260).replace(/\s+/g, " ").slice(0, 950)}`);
-          const beforePReal = html.slice(Math.max(0, pRealIdx - 4500), pRealIdx);
-          const lastDivOpen = beforePReal.match(/<(?:div|section)\b[^>]*class="[^"]*(?:article|body|content|detail)[^"]*"[^>]*>(?![\s\S]*?<\/(?:div|section)>)/gi);
-          console.log(`::notice title=الحاويات المفتوحة قبل أول فقرة::${(lastDivOpen || []).slice(-5).join(" ~ ")}`);
+          const dec = (s) => String(s || "").replace(/<!\[CDATA\[|\]\]>/g, "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').trim();
+          const rss = await (await fetch("https://feeds.footballco.com/kooora/feed/6p5bsxot7te8yick", { headers: { "User-Agent": UA } })).text();
+          const items = (rss.match(/<item\b[\s\S]*?<\/item>/gi) || []).slice(0, 10).map((it) => {
+            const lm = it.match(/<link>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/link>/i);
+            const tm = it.match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i);
+            return { link: lm ? dec(lm[1]) : "", title: tm ? dec(tm[1]) : "", summary: "", sourceName: "كووورة" };
+          }).filter((x) => x.link);
+
+          const results = await runPool(items, 2, async (it) => {
+            const r = await fetchArticleBody(it);
+            const ps = Array.isArray(r.paragraphs) ? r.paragraphs : [];
+            const joined = ps.join(" ");
+            const leak = /تمثل الصحافة|حساباتي على منصات|أغوص في تغطية|تنوعت تجربتي|تشكيلتي المفضلة|جريدة التحرير|على موقع كووورة|بدأ شغفي بكرة القدم مبكر|بدأت رحلتي في عالم|كتيبة كووورة|Senior Editor/.test(joined);
+            return { ok: r.ok, status: r.status, why: r.reason || "", n: ps.length, len: joined.length, leak, last: ps[ps.length - 1] || "", title: it.title };
+          });
+
+          const okCount = results.filter((r) => r.ok).length;
+          const leaks = results.filter((r) => r.leak).length;
+          console.log(`::notice title=fetchArticleBody بعد الإصلاح على 10 مقالات كووورة::نجح=${okCount}/${results.length} — تسريب بطاقة الكاتب=${leaks}`);
+          for (let g = 0; g < 2; g++) {
+            const chunk = results.slice(g * 5, g * 5 + 5).map((r, k) =>
+              `[${g * 5 + k + 1}] ${r.title.slice(0, 25)} | ${r.ok ? "OK" : "NO(" + r.status + ":" + r.why + ")"} n=${r.n} len=${r.len} leak=${r.leak} | النهاية: «${r.last.slice(-80)}»`
+            ).join("\n");
+            console.log(`::notice title=نتائج ${g * 5 + 1}-${g * 5 + 5}::${chunk.replace(/\r?\n/g, "  ||  ")}`);
+          }
+          if (leaks > 0 || okCount < 8) process.exit(1);
           EOF
