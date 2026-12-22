@@ -1,7 +1,9 @@
 name: تنظيف مؤقت لرسالتين من إرسال ما قبل الدمج (يُحذف بعد تنفيذه)
 
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - arena/bd0e31f0-sport-news
 
 permissions:
   contents: read
