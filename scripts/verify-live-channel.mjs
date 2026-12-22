@@ -70,7 +70,8 @@ async function main() {
       hasPhoto: Boolean(photoM),
       date: dateM ? dateM[1] : "",
       externalLinks: externalLinks.length,
-      hasTafasil: /تفاصيل/.test(rawHtml),
+      // نتحقّق من وجود رابط قابل للنقر عليه («تفاصيل» أو «اقرأ التفاصيل») لا من مجرد ورود كلمة التفاصيل في كلام الخبر («التفاصيل الصغيرة»)
+      hasTafasil: /<a\b[^>]*>[^<]*تفاصيل[^<]*<\/a>|اقرأ التفاصيل/.test(rawHtml),
       hasMasdar: /المصدر\s*[:：]/.test(rawHtml),
     };
   }).filter((p) => p.id > 0);

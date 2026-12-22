@@ -1338,5 +1338,20 @@ await test("كووورة (بنية fco الفعلية المقاسة): فقرا�
   assert.deepEqual(extractArticleParagraphs(html2, item), realBody, "نقطع البطاقة عند أول جملة تعريف حتى بلا كلاسات CSS ولا نمسّ فقرة الخبر الأخيرة!");
 });
 
+
+await test("عناوين الفيديو التي تبدأ بـ«فيديو:» تُرفض من getEligibleNews ولا تُنشر في القناة", () => {
+  const now = Date.now();
+  const pub = new Date(now - 4 * 60 * 1000).toUTCString();
+  const xml = `<rss version="2.0"><channel><title>كووورة</title>
+    <item><title><![CDATA[فيديو: أليسون يقود أستون فيلا للفوز على تشيلسي بهدفين في الدوري الإنجليزي]]></title><link>https://www.kooora.com/news/vtitle1</link><guid>vtitle1</guid><pubDate>${pub}</pubDate><description>تقرير كرة قدم إنجليزي مهم</description></item>
+    <item><title><![CDATA[أليسون يتألق ويقود أستون فيلا لفوز ثمين على تشيلسي في الدوري الإنجليزي الممتاز]]></title><link>https://www.kooora.com/news/normal2</link><guid>normal2</guid><pubDate>${pub}</pubDate><description>فوز أستون فيلا في الدوري الإنجليزي</description></item>
+  </channel></rss>`;
+  const items = parseRssFeed(xml, "كووورة");
+  const eligible = getEligibleNews(items, defaultState(), now);
+  assert.equal(eligible.length, 1, "تبقى الفقرة الخبرية العادية فقط ويُرفض عنوان الفيديو!");
+  assert.ok(eligible[0].link.includes("normal2"));
+  assert.ok(!eligible.some((e) => e.title.includes("فيديو:")));
+});
+
 fs.rmSync(tmpRoot, { recursive: true, force: true });
 console.log(`\n🎉 جميع الاختبارات (${passed}) نجحت بنجاح! المتن كاملاً داخل القناة، والتشكيلات قبل المباريات، والأهداف والبطاقات والتسلل والـVAR بلا تكرار.`);
