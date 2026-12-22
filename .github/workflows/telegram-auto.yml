@@ -83,6 +83,12 @@ jobs:
         if: steps.check.outputs.ready == 'true'
         run: timeout 40s node scripts/sync-bot-state.mjs pull .cache/telegram-state.json || true
 
+      - name: تثبيت ffmpeg لضغط فيديوهات الأهداف عند التشغيل في الوضع auto/news
+        if: steps.check.outputs.ready == 'true' && (inputs.mode == 'auto' || inputs.mode == 'news')
+        timeout-minutes: 4
+        run: |
+          command -v ffmpeg >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg) || true
+
       - name: تشغيل عقل النشر التلقائي
         id: run
         if: steps.check.outputs.ready == 'true'
