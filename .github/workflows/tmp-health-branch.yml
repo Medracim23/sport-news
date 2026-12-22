@@ -1,0 +1,50 @@
+name: tmp-health-branch-only
+on:
+  push:
+    branches:
+      - arena/4fb23202-sport-news
+permissions:
+  contents: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: arena/4fb23202-sport-news
+      - name: فحص حيّ لقناة t.me/s العامة (وسوم video والأخبار الحديثة)
+        run: |
+          node -e '
+            const fs = require("fs");
+            (async () => {
+              const lines = [];
+              const r = await fetch("https://t.me/s/SportNews2300", { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" } });
+              const h = await r.text();
+              const parts = h.split(/data-post="SportNews2300\//).slice(1);
+              lines.push("status=" + r.status + " nowUTC=" + new Date().toISOString() + " countOnPage=" + parts.length);
+              let totalVids = 0;
+              for (const p of parts) {
+                const id = p.split("\"")[0];
+                const vidCnt = (p.match(/<video[\s>]/g) || []).length;
+                if (vidCnt > 0) totalVids++;
+                if (id >= "315" || vidCnt > 0) {
+                  const isPhoto = p.includes("tgme_widget_message_photo");
+                  const txtM = p.match(/<div class="tgme_widget_message_text[^"]*"[^>]*>([\s\S]*?)<\/div>/);
+                  const rawTxt = txtM ? txtM[1] : "";
+                  const cleanT = rawTxt.replace(/href="[^"]*"/g, "");
+                  const plain = rawTxt.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "");
+                  lines.push("MID=" + id + " photo=" + isPhoto + " videos=" + vidCnt + " visLen=" + plain.length + " httpInText=" + cleanT.includes("http") + " المصدر=" + plain.includes("المصدر") + " | " + plain.replace(/\n/g," ").slice(0,110));
+                }
+              }
+              lines.push("TOTAL_NATIVE_VIDEOS_ON_PAGE=" + totalVids);
+              fs.writeFileSync("tmp-health-report.txt", lines.join("\n") + "\n");
+            })();
+          '
+      - name: حفظ تقرير الفحص على هذا الفرع فقط
+        run: |
+          git config user.name "arena-probe"
+          git config user.email "probe@arena.local"
+          git add tmp-health-report.txt
+          git commit -m "tmp health report"
+          git push origin HEAD:arena/4fb23202-sport-news
