@@ -37,12 +37,14 @@ const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 export const DEFAULT_VIDEO_LIMITS = Object.freeze({
-  maxGoalsPerRun: 1, // فيديو هدف واحد كحد أقصى في الجولة الواحدة حفاظاً على خفة القناة
-  goalMinGapMs: 12 * 60 * 1000, // ولا يُنشر فيديو هدف جديد قبل مرور 12 دقيقة على فيديو الهدف السابق
-  goalAfterExclusiveGapMs: 15 * 60 * 1000, // مسافة أمان بعد أي فيديو حصري طويل
-  maxExclusivePerRun: 1, // فيديو حصري متنوع واحد كحد أقصى لكل جولة
-  exclusiveMinGapMs: 3 * 3600 * 1000, // مرة كل ~3 ساعات تقريباً (توازن هادئ لا يزعج)
-  exclusiveAfterGoalGapMs: 25 * 60 * 1000, // لا يلاصق فيديو الهدف مباشرة بعد إرساله
+  // نبضات القناة تسير كل 10 دقائق (HH:05, HH:15, ...) — لذلك يُصمم الإيقاع لتناسق متعادل لا يتجاور فيه كل شيء:
+  // فيديو هدف واحد على الأكثر كل ~20 دقيقة، وفيديو حصري متنوع كل ~50–60 دقيقة في النبضة التي لا يوجد بها هدف جديد (مسافة ≥5 د عن آخر هدف)
+  maxGoalsPerRun: 1,
+  goalMinGapMs: 20 * 60 * 1000,
+  goalAfterExclusiveGapMs: 15 * 60 * 1000,
+  maxExclusivePerRun: 1,
+  exclusiveMinGapMs: 50 * 60 * 1000,
+  exclusiveAfterGoalGapMs: 5 * 60 * 1000,
   maxGoalSummaryMatches: 32,
   maxGoalMatchAgeHours: 55,
   maxGoalVideoAgeHours: 52,
