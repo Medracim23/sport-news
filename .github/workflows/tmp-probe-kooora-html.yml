@@ -18,29 +18,35 @@ jobs:
           node --input-type=module <<'EOF'
           const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
           const rss = await (await fetch("https://feeds.footballco.com/kooora/feed/6p5bsxot7te8yick", { headers: { "User-Agent": UA } })).text();
-          const links = [...rss.matchAll(/<link>\s*(?:<!\[CDATA\[)?(https?:\/\/[^\]<>\s]+)(?:\]\]>)?\s*<\/link>/g)].map(m => m[1]);
-          const uniq = [...new Set(links)].filter(u => !u.includes("feed") || u.includes("/20"));
-          console.log(`::notice title=روابط RSS::${uniq.slice(0, 4).join(" | ")}`);
+          const items = rss.match(/<item\b[\s\S]*?<\/item>/gi) || [];
+          const urls = [];
+          for (const it of items) {
+            const m = it.match(/<link>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/link>/i) || it.match(/<guid[^>]*>(?:<!\[CDATA\[)?(https?:[^\]<]+)/i);
+            if (m) urls.push(m[1].trim());
+          }
+          console.log(`::notice title=items=${items.length} urls=${urls.length}::` + urls.slice(0, 5).join("  ||  "));
           let n = 0;
-          for (const u of uniq.slice(0, 6)) {
-            if (n >= 2) break;
+          for (const u of urls.slice(0, 8)) {
+            if (n >= 3) break;
             try {
               const r = await fetch(u, { headers: { "User-Agent": UA, "Accept-Language": "ar" }, redirect: "follow" });
               if (!r.ok) continue;
               const html = await r.text();
               const clean = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ");
-              const idx = clean.indexOf("تمثل الصحافة") >= 0 ? clean.indexOf("تمثل الصحافة") : clean.search(/حساباتي على منصات/);
-              if (idx < 0) continue;
+              const idxBio = clean.indexOf("تمثل الصحافة") >= 0 ? clean.indexOf("تمثل الصحافة") : clean.search(/حساباتي على منصات|تشكيلتي المفضلة|بدأ شغفي بكرة القدم مبكرا/);
+              const authorCls = [...clean.matchAll(/<(?:div|section)\b[^>]*class="[^"]*(?:author|bio|writer)[^"]*"[^>]*>/gi)].map(m => m[0]).slice(0, 6);
               n++;
-              const before = clean.slice(Math.max(0, idx - 1400), idx + 120).replace(/\s+/g, " ");
-              const artCount = (clean.match(/<article\b/gi) || []).length;
-              console.log(`::notice title=HTML قبل بطاقة الكاتب (صفحة ${n} | article=${artCount} | status=${r.status})::${u} => ${before.slice(0, 1550)}`);
-              // أيضا وسوم الفقرات الأولى الحقيقية حول متن الخبر
-              const artFirst = clean.indexOf("<article");
-              console.log(`::notice title=بداية article في الصفحة ${n}::${clean.slice(artFirst, artFirst + 1300).replace(/\s+/g, " ")}`);
+              const info = `url=${u} status=${r.status} bioIdx=${idxBio} authorTags=${authorCls.join(" ~ ").slice(0, 300)}`;
+              if (idxBio >= 0) {
+                const before = clean.slice(Math.max(0, idxBio - 1100), idxBio + 60).replace(/\s+/g, " ");
+                console.log(`::notice title=بطاقة الكاتب #${n} وسوم قبلها::${before.slice(0, 1200)}`);
+                console.log(`::notice title=معلومات الصفحة #${n}::${info.slice(0, 900)}`);
+              } else {
+                const pAll = [...clean.matchAll(/<article\b[\s\S]*?<\/article>/gi)].map(x => x[0]);
+                console.log(`::notice title=لا بطاقة هذه الصفحة #${n} articleLen=${pAll.map(s=>s.length).join(",")}::${info.slice(0, 600)}`);
+              }
             } catch (e) {
-              console.log(`::notice title=خطأ قراءة::${String(e.message).slice(0, 150)}`);
+              console.log(`::notice title=خطأ #${u.slice(0,50)}::${String(e.message).slice(0, 120)}`);
             }
           }
-          if (n === 0) console.log("::notice title=لم نجد تمثل الصحافة::" + uniq.slice(0, 6).join(" | "));
           EOF
