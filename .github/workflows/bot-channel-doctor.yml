@@ -1,0 +1,75 @@
+name: فحص اتصال البوت بالقناة (يدوي فقط)
+
+# مهمة تشخيص يدوية لا تُجدول ولا تنشر أي رسالة؛ تسأل خادم تيليجرام فقط:
+# 1) من هو البوت الذي يملكه التوكن المخزن في Secrets؟
+# 2) هل البوت عضو ومشرف داخل @SportNews2300 فعلاً؟ وإلى أي قناة يشير سر TELEGRAM_CHAT_ID إن وُجد؟
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  doctor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: تشخيص حالة البوت والقناة عبر Telegram Bot API
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_SECRET: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          node --input-type=module -e '
+          const token = (process.env.TG_TOKEN || "").trim();
+          const clean = (s) => String(s || "").replace(/bot\d+:[A-Za-z0-9_-]+/g, "bot[مخفي]").slice(0, 220);
+          const api = async (method, body = {}) => {
+            try {
+              const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body),
+                signal: AbortSignal.timeout(15000),
+              });
+              const j = await r.json().catch(() => ({}));
+              return j;
+            } catch (e) {
+              return { ok: false, description: e.message || String(e) };
+            }
+          };
+          if (!token) {
+            console.log("::warning title=التوكن::لم يوجد TELEGRAM_BOT_TOKEN في السر");
+            process.exit(0);
+          }
+          const me = await api("getMe");
+          const meName = me.ok ? "@" + me.result.username + " (id=" + me.result.id + ", الاسم المعروض: " + me.result.first_name + ")" : "فشل getMe: " + clean(me.description);
+          console.log("::notice title=1. هوية البوت في التوكن::" + meName);
+
+          const chatTarget = (process.env.CHAT_SECRET || "").trim();
+          console.log("::notice title=2. متغير القناة في Secrets::" + (chatTarget ? (chatTarget.startsWith("@") ? "يحتوي معرّف مستخدم/قناة نصي بنفس القناة العامة أو معرفاً آخر (طوله " + chatTarget.length + ")" : "يحتوي رقماً برمز ID لقناة/مجموعة (طوله " + chatTarget.length + ")") : "فارغ — لذلك يستعمل البوت القناة الافتراضية @SportNews2300"));
+
+          const info = await api("getChat", { chat_id: "@SportNews2300" });
+          if (info.ok) {
+            console.log("::notice title=3. قناة @SportNews2300 المرئية للبوت::العنوان = " + info.result.title + " | username = @" + (info.result.username || "?") + " | نوعها = " + info.result.type + " | عدد المشتركين = " + (info.result.member_count || "-"));
+          } else {
+            console.log("::warning title=3. قراءة معلومات القناة::" + clean(info.description));
+          }
+
+          if (me.ok) {
+            const m = await api("getChatMember", { chat_id: "@SportNews2300", user_id: me.result.id });
+            if (m.ok) {
+              console.log("::notice title=4. حالة البوت داخل قناة @SportNews2300::حالة العضوية = " + m.result.status + " | صلاحية النشر = " + (m.result.can_post_messages === true ? "نعم مفعلة" : m.result.can_post_messages === false ? "معطلة لا" : "غير محددة"));
+            } else {
+              console.log("::warning title=4. حالة البوت داخل قناة @SportNews2300::" + clean(m.description));
+            }
+          }
+
+          if (chatTarget && chatTarget !== "@SportNews2300") {
+            const c2 = await api("getChat", { chat_id: chatTarget });
+            if (c2.ok) {
+              console.log("::notice title=5. الوجهة البديلة من سر TELEGRAM_CHAT_ID::العنوان = " + c2.result.title + " | username = " + (c2.result.username ? "@" + c2.result.username : "بدون يوزرنيم") + " | النوع = " + c2.result.type);
+            } else {
+              console.log("::warning title=5. الوجهة البديلة من سر TELEGRAM_CHAT_ID::" + clean(c2.description));
+            }
+          }
+          '
