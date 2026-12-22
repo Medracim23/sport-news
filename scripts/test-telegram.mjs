@@ -84,6 +84,15 @@ import {
   runOfficialLiveCoverage,
 } from "./lib/official-live.mjs";
 
+import {
+  loadVerifiedLocalFixtures,
+  composeMatchPoll,
+  buildChannelShareUrl,
+  runGrowthCoverage,
+  scoreEspnPollMatch,
+  WELCOME_MESSAGE_TEXT,
+} from "./lib/growth.mjs";
+
 let passed = 0;
 function test(name, fn) {
   return Promise.resolve()
@@ -2616,6 +2625,443 @@ await test("البث الرسمي المباشر: فشل الشبكة لا يو�
     officialLiveFetch: async () => { ytCalls++; throw new Error("should not be called"); },
   });
   assert.equal(ytCalls, 0, "عند وجود rssItems مصفوفة وبدون تفعيل الخدمة صفر استدعاءات ليوتيوب!");
+});
+
+
+/* ───────────────────── اختبارات حزمة نمو القناة العضوي (بلا أي شبكة حقيقية) ───────────────────── */
+
+await test("نمو: استطلاعات الرابطة الجزائرية تُبنى من مواعيد حقيقية موثقة في جداول مقالات الموقع بلا اختلاق وقالبها نظيف", () => {
+  const fixtures = loadVerifiedLocalFixtures(path.resolve("content/articles"));
+  assert.ok(fixtures.length >= 6, `جدول المقالات الموثق يعطي مباريات الرابطة القادمة الفعلية (الفعلي=${fixtures.length})`);
+
+  const findM = (h, a) => fixtures.find((f) => f.home.ar.includes(h) && f.away.ar.includes(a));
+  const crbJsk = findM("شباب بلوزداد", "شبيبة القبائل");
+  assert.ok(crbJsk, "قمة بلوزداد × شبيبة القبائل موجودة");
+  assert.equal(crbJsk.kickoffMs, Date.parse("2026-12-22T20:00:00+01:00"), "موعدها الحقيقي الثلاثاء 22 ديسمبر 20:00 بتوقيت الجزائر");
+
+  const derby = findM("اتحاد الجزائر", "مولودية الجزائر");
+  assert.ok(derby && derby.derby, "ديربي العاصمة اتحاد الجزائر × مولودية الجزائر موجود مع وسم ديربي");
+  assert.equal(derby.kickoffMs, Date.parse("2026-12-25T18:00:00+01:00"), "موعد الديربي الحقيقي الجمعة 25 ديسمبر 18:00 بتوقيت الجزائر");
+
+  const mcaJss = findM("مولودية الجزائر", "شبيبة الساورة");
+  assert.ok(mcaJss && mcaJss.kickoffMs === Date.parse("2026-12-29T20:00:00+01:00"), "مولودية الجزائر × شبيبة الساورة يوم 29 ديسمبر الساعة 20:00");
+
+  const crbQsm = findM("شباب بلوزداد", "شباب قسنطينة");
+  assert.ok(crbQsm && crbQsm.away.ar === "شباب قسنطينة", "الاسم الطويل للقسنطيني يُختصر نظيفاً لشباب قسنطينة ولا يبقى فيه وصف زائد");
+
+  assert.equal(new Set(fixtures.map((f) => f.key)).size, fixtures.length, "مفاتيح المباريات فريدة");
+  for (const f of fixtures) {
+    assert.ok(f.home.ar && f.away.ar && !/[A-Za-z]/.test(`${f.home.ar}${f.away.ar}`), "أسماء الفريقين عربية بالكامل");
+    const poll = composeMatchPoll(f);
+    assert.ok(poll.question.length >= 40 && poll.question.length <= 300, "السؤال ضمن حد تيليجرام 300 حرف");
+    assert.ok(poll.question.includes(f.home.ar) && poll.question.includes(f.away.ar), "السؤال يذكر الفريقين الفعليين");
+    assert.ok(poll.question.includes("بتوقيت الجزائر") && !poll.question.includes("http") && !/<[a-z]/i.test(poll.question));
+    assert.equal(poll.options.length, 3, "ثلاثة خيارات: فريق 1، تعادل، فريق 2");
+    assert.ok(poll.options.some((o) => o.text === f.home.ar) && poll.options.some((o) => o.text === f.away.ar) && poll.options.some((o) => o.text.includes("تعادل")));
+    for (const o of poll.options) assert.ok(typeof o.text === "string" && o.text.length >= 1 && o.text.length <= 100);
+  }
+
+  const shareUrl = buildChannelShareUrl();
+  assert.ok(shareUrl.startsWith("https://t.me/share/url?url="), "زر المشاركة داخلي لتيليجرام عبر t.me/share/url");
+  assert.ok(shareUrl.length <= 256, `رابط زر المشاركة لا يتجاوز 256 حرفاً (الفعلي=${shareUrl.length})`);
+  const decoded = decodeURIComponent(shareUrl);
+  assert.ok(decoded.includes("https://t.me/SportNews2300") && !decoded.includes("facebook.com") && !decoded.includes("youtube.com"), "الرابط المشارَك هو رابط القناة على تيليجرام فقط");
+});
+
+await test("نمو: استطلاعات sendPoll الحقيقية عبر runAutopost — 1 كحد أقصى كل 20 ساعة، بلا تكرار للمباراة، لا استطلاع متأخر ولا ليلي، وتُغلق عند الانطلاق", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "growth-polls-"));
+  const stateFile = path.join(dir, "state.json");
+  const realFixtures = loadVerifiedLocalFixtures(path.resolve("content/articles"));
+  const tgPolls = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    assert.ok(u.includes("api.telegram.org"), `ممنوع أي طلب شبكة خارج تيليجرام الوهمي هنا: ${u}`);
+    const method = u.split("/").pop();
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    if (method === "sendPoll") tgPolls.push(body);
+    return mockResp(200, { ok: true, result: { message_id: 3000 + tgPolls.length } });
+  };
+  try {
+    const newsItem = {
+      title: "مبابي يقود ريال مدريد لفوز مهم في الليغا الإسبانية",
+      summary: "قدم ريال مدريد أداءً هجومياً قوياً في الدوري الإسباني بقيادة مبابي.",
+      link: "https://www.kooora.com/growth-news-1",
+      canonicalLink: "https://www.kooora.com/growth-news-1",
+      timestamp: NOW - 30 * 60 * 1000,
+      imageUrl: "",
+      categories: [],
+    };
+    // NOW = الثلاثاء 22 ديسمبر 2026 الساعة 10:00 بتوقيت الجزائر (ضمن ساعات النشاط 09:00–23:00)
+    const common = {
+      mode: "news", maxNews: 1, rssItems: [newsItem], fetchBodies: false,
+      includeStatements: false, skipMatchCoverage: true, skipVideos: true,
+      enableGrowth: true, stateFile,
+      growthOptions: { skipWelcome: true, localFixtures: realFixtures, espnMatches: [] },
+    };
+
+    // الجولة 1: تختار قمة بلوزداد × شبيبة القبائل الليلة (الأقرب انطلاقاً من قوائم الرابطة الموثقة) — ولا تُحسب في newsCount
+    const r1 = await runAutopost({ ...common, nowMs: NOW });
+    assert.equal(r1.ok, true);
+    assert.equal(r1.growthPollCount, 1, "أُرسل استطلاع واحد في الجولة الأولى");
+    assert.equal(r1.growthWelcomeCount, 0);
+    assert.equal(r1.newsCount, 1, "الاستطلاع لا يُضاف إلى newsCount");
+    assert.equal(tgPolls.length, 1, "استدعاء sendPoll فعلي واحد وصل لتيليجرام");
+    const p1 = tgPolls[0];
+    assert.equal(p1.type, "regular", "استطلاع عادي وليس quiz");
+    assert.equal(p1.is_anonymous, true);
+    assert.equal(p1.allows_multiple_answers, false);
+    assert.equal(p1.close_date, Math.floor(Date.parse("2026-12-22T20:00:00+01:00") / 1000), "الاستطلاع يُغلق تلقائياً عند صافرة انطلاق المباراة");
+    assert.ok(p1.options.some((o) => o.text.includes("شباب بلوزداد")) && p1.options.some((o) => o.text.includes("شبيبة القبائل")), "خيارات الاستطلاع هي الفريقان الحقيقيان");
+    assert.ok(!p1.reply_markup, "لا روابط في رسالة الاستطلاع");
+    assert.equal(Object.keys(JSON.parse(fs.readFileSync(stateFile, "utf8")).growthPolls).length, 1);
+
+    // الجولة 2 بعد ساعة: فاصل الـ20 ساعة لم يمضِ فلا استطلاع جديد
+    const r2 = await runAutopost({ ...common, nowMs: NOW + 60 * 60 * 1000 });
+    assert.equal(r2.growthPollCount, 0, "فاصل 20 ساعة يمنع استطلاعاً ثانياً في نفس اليوم");
+    assert.equal(tgPolls.length, 1, "صفر استطلاعات إضافية خلال الفاصل");
+
+    // نافذة قرب الانطلاق (30 دقيقة فقط قبل البداية) وخبر ليلي (02:00 صباحاً بتوقيت الجزائر): لا استطلاع
+    const nearKick = [{ key: "near1", state: "pre", kickoffMs: NOW + 30 * 60 * 1000, leagueShortAr: "الرابطة الأولى", home: { ar: "وفاق سطيف", raw: "وفاق سطيف" }, away: { ar: "مولودية وهران", raw: "مولودية وهران" } }];
+    let directApiCalls = 0;
+    const countingApi = async () => { directApiCalls++; return { ok: true, data: { message_id: 99 } }; };
+    const rNear = await runGrowthCoverage(
+      { state: defaultState(), nowMs: NOW, chatId: "@SportNews2300", dryRun: false, persist: () => {} },
+      { skipWelcome: true, localFixtures: nearKick, espnMatches: [], apiFn: countingApi }
+    );
+    assert.equal(rNear.pollCount, 0, "مباراة تنطلق بعد 30 دقيقة فقط لا تُستطلع");
+
+    const rNight = await runGrowthCoverage(
+      { state: defaultState(), nowMs: Date.parse("2026-12-22T02:00:00+01:00"), chatId: "@SportNews2300", dryRun: false, persist: () => {} },
+      { skipWelcome: true, localFixtures: realFixtures, espnMatches: [], apiFn: countingApi }
+    );
+    assert.equal(rNight.pollCount, 0, "لا استطلاعات في ساعات الليل الهادئة (02:00 فجراً)");
+    assert.equal(directApiCalls, 0);
+
+    // لا تكرار لنفس المباراة أبداً حتى لو تغيرت ساعة أو مضى الفاصل ومازالت المباراة pre، وبعدها تنتقل لمباراة أخرى
+    const singleFix = [{ key: "fix-A", kickoffMs: NOW + 10 * 3600 * 1000, leagueShortAr: "الرابطة الأولى (موبيليس)", home: { ar: "شبيبة القبائل", raw: "شبيبة القبائل" }, away: { ar: "شباب بلوزداد", raw: "شباب بلوزداد" } }];
+    const stNoRep = defaultState();
+    const goRep = { skipWelcome: true, localFixtures: singleFix, espnMatches: [], pollCooldownMs: 2 * 3600 * 1000, apiFn: countingApi };
+    const s1 = await runGrowthCoverage({ state: stNoRep, nowMs: NOW, chatId: "@SportNews2300", dryRun: false }, goRep);
+    assert.equal(s1.pollCount, 1);
+    const beforeSecond = directApiCalls;
+    const s2 = await runGrowthCoverage({ state: stNoRep, nowMs: NOW + 3 * 3600 * 1000, chatId: "@SportNews2300", dryRun: false }, goRep);
+    assert.equal(s2.pollCount, 0, "المباراة التي استُطلعت لا تُستطلع مرتين نهائياً");
+    assert.equal(directApiCalls, beforeSecond);
+
+    // فلتر أهمية مباريات ESPN: القمم والفرق الجزائرية فقط، وأسماء أنديتنا مترجمة صحيحاً (MC Alger → مولودية الجزائر)
+    const scMC = scoreEspnPollMatch({ slug: "caf.champions", state: "pre", home: { raw: "MC Alger", ar: "مولودية الجزائر" }, away: { raw: "Zamalek", ar: "الزمالك" } });
+    assert.ok(scMC.score >= 900 && scMC.homeAr === "مولودية الجزائر", "مباريات أنديتنا القارية لها أولوية قصوى واسمها عربي سليم");
+    const scBoring = scoreEspnPollMatch({ slug: "esp.1", state: "pre", home: { raw: "Getafe", ar: "خيتافي" }, away: { raw: "Alaves", ar: "ألافيس" } });
+    assert.equal(scBoring.score, 0, "المباريات العادية غير الكبيرة لا تولّد استطلاعاً مزعجاً");
+
+    const worldPolls = [];
+    const rWorld = await runGrowthCoverage(
+      { state: defaultState(), nowMs: NOW, chatId: "@SportNews2300", dryRun: false },
+      {
+        skipWelcome: true,
+        localFixtures: [],
+        apiFn: async (method, payload) => { if (method === "sendPoll") worldPolls.push(payload); return { ok: true, data: { message_id: 55 } }; },
+        espnMatches: [
+          { id: "E1", slug: "esp.1", leagueShortAr: "الدوري الإسباني", state: "pre", kickoffMs: NOW + 8 * 3600 * 1000, home: { raw: "Real Madrid", ar: "ريال مدريد" }, away: { raw: "Barcelona", ar: "برشلونة" } },
+          { id: "E2", slug: "esp.1", leagueShortAr: "الدوري الإسباني", state: "in", kickoffMs: NOW - 3600 * 1000, home: { raw: "Real Madrid", ar: "ريال مدريد" }, away: { raw: "Sevilla", ar: "إشبيلية" } },
+          { id: "E3", slug: "esp.1", leagueShortAr: "الدوري الإسباني", state: "pre", kickoffMs: NOW + 8 * 3600 * 1000, home: { raw: "Getafe", ar: "خيتافي" }, away: { raw: "Alaves", ar: "ألافيس" } },
+        ],
+      }
+    );
+    assert.equal(rWorld.pollCount, 1);
+    assert.equal(worldPolls.length, 1);
+    assert.ok(worldPolls[0].options.some((o) => o.text === "ريال مدريد") && worldPolls[0].options.some((o) => o.text === "برشلونة"), "قمة ريال مدريد وبرشلونة تُنتقى وتُعرض أسماء أنديتها بالعربية");
+
+    // dryRun: تُرجع معاينة الاستطلاع والترحيب ولا ترسل لتيليجرام ولا تعدّل ملف الذاكرة
+    const tgBefore = tgPolls.length;
+    const beforeFile = fs.readFileSync(stateFile, "utf8");
+    const rDry = await runAutopost({
+      ...common, nowMs: NOW + 2 * 3600 * 1000, dryRun: true,
+      growthOptions: { skipWelcome: false, localFixtures: realFixtures, espnMatches: [] },
+    });
+    assert.equal(tgPolls.length, tgBefore, "dryRun لا يستدعي sendPoll نهائياً");
+    assert.equal(fs.readFileSync(stateFile, "utf8"), beforeFile, "dryRun لا يكتب ملف الذاكرة");
+    assert.equal(rDry.growthWelcomeCount, 1, "dryRun يُظهر معاينة رسالة الترحيب");
+    assert.equal(rDry.newsCount, 0, "الأخبار الممرّرة في الجولة الأولى سبق نشرها فلا تكرار في dryRun لها");
+  } finally {
+    globalThis.fetch = origFetch;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test("نمو: رسالة ترحيب مثبتة واحدة فقط بزر «شارك القناة مع أصدقائك» — فشل صلاحية التثبيت لا يوقف البوت ولا يعيد الإرسال، وdryRun آمن", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "growth-welcome-"));
+  const stFile = path.join(dir, "state.json");
+  const origFetch = globalThis.fetch;
+  const sent = [];
+  let pinShouldFail = true;
+
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    assert.ok(u.includes("api.telegram.org"), `ممنوع طلب شبكة خارجي في اختبار الترحيب: ${u}`);
+    const method = u.split("/").pop();
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    sent.push({ method, body });
+    if (method === "sendMessage") {
+      return mockResp(200, { ok: true, result: { message_id: 7777 } });
+    }
+    if (method === "pinChatMessage") {
+      if (pinShouldFail) return mockResp(400, { ok: false, description: "Bad Request: not enough rights to pin messages" });
+      return mockResp(200, { ok: true, result: true });
+    }
+    return mockResp(200, { ok: true, result: true });
+  };
+
+  try {
+    const worldItem = {
+      title: "ليفربول يستعد لمواجهة تشيلسي في البريميرليغ", summary: "قمة مرتقبة في الدوري الإنجليزي الممتاز.",
+      link: "https://www.kooora.com/welcome-world", canonicalLink: "https://www.kooora.com/welcome-world",
+      timestamp: NOW - 100000, categories: [], imageUrl: "",
+    };
+    const baseOpts = {
+      mode: "news", maxNews: 1, rssItems: [worldItem], fetchBodies: false, includeStatements: false,
+      skipMatchCoverage: true, skipVideos: true, enableGrowth: true, stateFile: stFile,
+      growthOptions: { localFixtures: [], espnMatches: [] },
+    };
+
+    // الجولة الأولى: تُرسل الرسالة الترحيبية بزر المشاركة، يفشل التثبيت لغياب الصلاحية، لكن الرسالة محفوظة كمُرسلة ولن تتكرر
+    const r1 = await runAutopost({ ...baseOpts, nowMs: NOW });
+    assert.equal(r1.ok, true, "فشل تثبيت الترحيب بسبب الصلاحية لا يوقف الجولة");
+    assert.equal(r1.growthWelcomeCount, 1);
+    assert.equal(r1.newsCount, 1);
+    const welcomeMsgs = sent.filter((c) => c.method === "sendMessage" && c.body.parse_mode === "HTML" && c.body.reply_markup);
+    assert.equal(welcomeMsgs.length, 1, "رسالة ترحيبية واحدة مرسلة مع أزرار");
+    const wb = welcomeMsgs[0].body;
+    assert.equal(wb.chat_id, DEFAULT_CHAT_ID);
+    assert.equal(wb.link_preview_options?.is_disabled, true, "معاينة الروابط معطلة في رسالة الترحيب");
+    assert.ok(stripHtmlToPlain(wb.text).includes("الرابطة الأولى") && stripHtmlToPlain(wb.text).includes("الخضر"));
+    const rows = wb.reply_markup.inline_keyboard;
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].length, 1, "زر واحد واضح فقط بلا تشويش");
+    const btn = rows[0][0];
+    assert.ok(btn.text.includes("شارك القناة مع أصدقائك"));
+    assert.ok(btn.url.startsWith("https://t.me/share/url?url=") && btn.url.length <= 256);
+    assert.ok(decodeURIComponent(btn.url).includes("https://t.me/SportNews2300"));
+
+    const pinCalls = sent.filter((c) => c.method === "pinChatMessage");
+    assert.equal(pinCalls.length, 1, "حُاول التثبيت مرة واحدة");
+    assert.equal(pinCalls[0].body.message_id, 7777);
+    assert.equal(pinCalls[0].body.disable_notification, true, "التثبيت صامت بلا إشعار مزعج للمتابعين");
+
+    const st1 = JSON.parse(fs.readFileSync(stFile, "utf8"));
+    assert.equal(st1.growthWelcomeSentAt, NOW, "وقت إرسال الترحيب محفوظ رغم فشل التثبيت");
+
+    // جولة ثانية وجديدة من نفس stateFile: لا ترحيب جديد ولا محاولة تثبيت جديدة
+    const r2 = await runAutopost({ ...baseOpts, nowMs: NOW + 15 * 60 * 1000, rssItems: [] });
+    assert.equal(r2.growthWelcomeCount, 0, "الرسالة الترحيبية لا تُرسل مرتين أبداً");
+    assert.equal(sent.filter((c) => c.method === "pinChatMessage").length, 1, "لا يُعاد طلب التثبيت بعد نجاح إرسال الرسالة");
+
+    // dryRun عبر runGrowthCoverage مع pinShouldFail=false: صفر استدعاءات لتيليجرام وصفر تعديل لـstate
+    const drySt = defaultState();
+    const snap = JSON.stringify(drySt);
+    const beforeSent = sent.length;
+    const rDryG = await runGrowthCoverage(
+      { state: drySt, nowMs: NOW, chatId: "@SportNews2300", dryRun: true, persist: () => { throw new Error("persist ممنوع في dryRun"); } },
+      { localFixtures: [], espnMatches: [], apiFn: async () => { throw new Error("لا اتصال في dryRun"); } }
+    );
+    assert.equal(rDryG.welcomeCount, 1);
+    assert.equal(rDryG.items.length, 1);
+    assert.equal(sent.length, beforeSent);
+    assert.equal(JSON.stringify(drySt), snap, "state لم يتغير في dryRun");
+
+    // حالة نجاح التثبيت في قناة جديدة (stateFile آخر): pinned = true
+    pinShouldFail = false;
+    const stFile2 = path.join(dir, "state2.json");
+    const rPinOk = await runAutopost({ ...baseOpts, stateFile: stFile2, rssItems: [], nowMs: NOW });
+    assert.equal(rPinOk.growthWelcomeCount, 1);
+    assert.ok(rPinOk.items.some((i) => i.type === "growth-welcome" && i.pinned === true), "التثبيت نجح عندما تتوفر الصلاحية");
+
+    // الدمج والتخزين والتقليم: growthWelcomeSentAt وgrowthPolls لا يضيعان عبر mergeStates/pruneState
+    const DAY = 24 * 3600 * 1000;
+    const a = mergeStates(
+      { growthWelcomeSentAt: NOW - DAY, growthPolls: { m1: NOW - DAY, oldPoll: NOW - 40 * DAY } },
+      { growthWelcomeSentAt: 0, growthPolls: { m1: NOW - DAY / 2, m2: NOW - 3600000 } }
+    );
+    assert.equal(a.growthWelcomeSentAt, NOW - DAY, "mergeStates يحتفظ بأقدم/أول وقت ترحيب فعلي (>0) ولا يُلغيه الصفر");
+    assert.equal(a.growthPolls.m1, NOW - DAY / 2);
+    assert.equal(a.growthPolls.m2, NOW - 3600000);
+    pruneState(a, NOW);
+    assert.ok(!a.growthPolls.oldPoll, "pruneState يحذف مفاتيح استطلاعات أقدم من 30 يوماً");
+    assert.equal(a.growthPolls.m2, NOW - 3600000);
+    assert.equal(a.growthWelcomeSentAt, NOW - DAY, "pruneState لا يحذف وقت الترحيب المثبّت");
+    pruneState(a, NOW + 200 * DAY);
+    assert.equal(a.growthWelcomeSentAt, NOW - DAY, "وقت الترحيب دائم ولا يُقلَّم حتى بعد شهور");
+    assert.ok(WELCOME_MESSAGE_TEXT.includes("الرابطة") && WELCOME_MESSAGE_TEXT.length < 1000, "نص الترحيب قصير ومريح ومخصص لمحتوى القناة");
+  } finally {
+    globalThis.fetch = origFetch;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test("نمو: الأخبار الجزائرية («الخضر»، «مولودية»، «اتحاد العاصمة»، «جمعية الشلف») تُصنّف محلية وتحصل على نبضة في دفعة النشر مع حفظ الكرة العالمية", async () => {
+  const localCases = [
+    ["الخضر يدخلون معسكراً تدريبياً استعداداً للموعد القاري", "algeria-stars"],
+    ["اتحاد العاصمة يحسم صفقة مهاجم جديد قبل ديربي الجزائر", "algeria-league"],
+    ["مولودية تعلن قائمة اللاعبين لمواجهة الجولة القادمة", "algeria-league"],
+    ["جمعية الشلف يقترب من التعاقد مع مدرب جديد", "algeria-league"],
+    ["اتحاد الحراش يعود بفوز ثمين من ملعب مضيفه", "algeria-league"],
+    ["شباب الساورة يفاجئ المتصدر بثلاثية", "algeria-league"],
+  ];
+  for (const [t, expectedBucket] of localCases) {
+    const c = classifyFootballItem({ title: t, summary: "مستجدات الكرة الجزائرية خلال اليوم.", categories: [] });
+    assert.equal(c.ok, true, `يُقبل خبر الكرة الجزائرية: ${t}`);
+    assert.equal(c.scope, "algeria", `يُصنّف محلياً وليس عالمياً: ${t}`);
+    assert.equal(c.bucket, expectedBucket, `الباقة الصحيحة لـ: ${t}`);
+  }
+
+  // لا اختلاط بفرق الاتحاد والشباب السعودية ولا بمنتخب المغرب ولا «الخضراء»، ولا اختراق لحظر «مخطط أمني» والوفيات
+  const saudi = classifyFootballItem({ title: "8 أهداف في تعادل مثير بين الاتحاد والشباب بدوري «روشن»", summary: "دوري روشن السعودي.", categories: [] });
+  assert.equal(saudi.scope, "world", "الاتحاد والشباب بدوري روشن كرة سعودية وليست جزائرية");
+  const morocco = classifyFootballItem({ title: "المنتخب المغربي يستعد لمباراة قوية في كرة القدم", summary: "أسود الأطلس في تربص.", categories: [] });
+  assert.notEqual(morocco.bucket, "algeria-stars", "المنتخب المغربي لا يُصنّف منتخباً جزائرياً");
+  const greenWord = classifyFootballItem({ title: "ملاعب الخضراء تستضيف قمة كرة القدم في إنجلترا", summary: "الدوري الإنجليزي.", categories: [] });
+  assert.equal(greenWord.scope, "world", "كلمة «الخضراء» لا تطابق لقب «الخضر» بفضل حدود الكلمة");
+
+  const blockedRaw = [
+    {
+      title: "مخطط أمني مشدد لديربي مولودية الجزائر واتحاد الجزائر",
+      summary: "خبر أمني.", link: "https://www.ennaharonline.com/sec-growth-x", canonicalLink: "https://www.ennaharonline.com/sec-growth-x",
+      feedUrl: "https://www.ennaharonline.com/feed/", timestamp: NOW - 30 * 60000, categories: [],
+    },
+  ];
+  assert.equal(getEligibleNews(blockedRaw, defaultState(), NOW).length, 0, "«مخطط أمني» لا يمرّ حتى لو ذكر أنديتنا");
+
+  // دفعة أخبار (maxNews=3) فيها 6 أخبار عالمية عالية الأولوية وخبر جزائري واحد — يُضمن ظهور الخبر الجزائري في المنشور فعلياً
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "boost-alg-"));
+  const stFile = path.join(dir, "state.json");
+  const rssItems = [
+    { title: "ريال مدريد يفوز على برشلونة بثلاثية في الدوري الإسباني", summary: "قمة الليغا انتهت لصالح ريال مدريد على ملعب سانتياغو برنابيو.", link: "https://www.kooora.com/g1", canonicalLink: "https://www.kooora.com/g1", timestamp: NOW - 10 * 60000, categories: [] },
+    { title: "هالاند يتألق ويقود مانشستر سيتي لفوز كبير على تشيلسي", summary: "ثلاثة أهداف متتالية لمانشستر سيتي في البريميرليغ.", link: "https://www.skynewsarabia.com/g2", canonicalLink: "https://www.skynewsarabia.com/g2", timestamp: NOW - 12 * 60000, categories: [] },
+    { title: "بايرن ميونخ يدخل الميركاتو لضم مهاجم بوروسيا دورتموند", summary: "مفاوضات ساخنة بين الناديين الألمانيين في سوق الانتقالات.", link: "https://arabic.rt.com/g3", canonicalLink: "https://arabic.rt.com/g3", timestamp: NOW - 15 * 60000, categories: [] },
+    { title: "ليفربول يعلن تشكيلته لمواجهة أرسنال في قمة الأسبوع", summary: "قرارات فنية مهمة في تشكيلة ليفربول قبل اللقاء المرتقب.", link: "https://www.kooora.com/g4", canonicalLink: "https://www.kooora.com/g4", timestamp: NOW - 20 * 60000, categories: [] },
+    { title: "يوفنتوس يقترب من التعاقد مع نجم نابولي في صفقة مدوية", summary: "اتفاق شفهي في انتظار التوقيع الرسمي بين الناديين الإيطاليين.", link: "https://www.skynewsarabia.com/g5", canonicalLink: "https://www.skynewsarabia.com/g5", timestamp: NOW - 25 * 60000, categories: [] },
+    { title: "باريس سان جيرمان يفوز على مارسيليا في الكلاسيكو الفرنسي", summary: "الفريق الباريسي يحسم الكلاسيكو لصالحه في الدوري الفرنسي.", link: "https://www.kooora.com/g6", canonicalLink: "https://www.kooora.com/g6", timestamp: NOW - 28 * 60000, categories: [] },
+    {
+      title: "مولودية الجزائر تستأنف تدريباتها بقوة قبل ديربي العاصمة المرتقب",
+      summary: "دخلت مولودية الجزائر في حصة تدريبية تحضيرية للديربي أمام اتحاد الجزائر في الرابطة الأولى.",
+      link: "https://www.echoroukonline.com/football-mca-prep", canonicalLink: "https://www.echoroukonline.com/football-mca-prep",
+      feedUrl: "https://www.echoroukonline.com/feed/",
+      timestamp: NOW - 8 * 60000, imageUrl: "", categories: [],
+    },
+  ];
+
+  const origFetch = globalThis.fetch;
+  const sentTexts = [];
+  const tgMethods = [];
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    assert.ok(u.includes("api.telegram.org"), `لا أي طلب شبكي غير تيليجرام الوهمي: ${u}`);
+    const method = u.split("/").pop();
+    tgMethods.push(method);
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    if (body.text) sentTexts.push(String(body.text));
+    if (body.caption) sentTexts.push(String(body.caption));
+    return mockResp(200, { ok: true, result: { message_id: sentTexts.length } });
+  };
+  try {
+    const r1 = await runAutopost({
+      mode: "news", maxNews: 3, rssItems, fetchBodies: false, includeStatements: false,
+      skipMatchCoverage: true, skipVideos: true, newsGapMs: 0, stateFile: stFile, nowMs: NOW,
+    });
+    assert.equal(r1.ok, true);
+    assert.equal(r1.newsCount, 3, "السقف الإجمالي maxNews=3 محترم بلا زيادة");
+    assert.ok(r1.newsItems.some((i) => i.bucket === "algeria-league" && i.title.includes("مولودية الجزائر")), "الخبر الجزائري الطازج ظهر فعلياً في المنشور ولم يُبتلع بالأخبار العالمية فقط");
+    assert.ok(r1.newsItems.some((i) => i.bucket && i.bucket.startsWith("world")), "الكرة العالمية حاضرة أيضاً في نفس الدفعة (توازن لا طغيان)");
+    assert.ok(sentTexts.every((t) => !t.includes("echoroukonline.com") && !t.includes("kooora.com") && !t.includes("اقرأ التفاصيل")), "لا روابط مصادر في منشورات الأخبار");
+    assert.ok(!tgMethods.includes("sendPoll"), "وجود rssItems مصفوفة بدون enableGrowth لا يُشغّل الاستطلاعات تلقائياً");
+    assert.equal(r1.growthPollCount, 0);
+
+    const r2 = await runAutopost({
+      mode: "news", maxNews: 3, rssItems, fetchBodies: false, includeStatements: false,
+      skipMatchCoverage: true, skipVideos: true, newsGapMs: 0, stateFile: stFile, nowMs: NOW + 10 * 60000,
+    });
+    assert.ok(!r2.newsItems.some((i) => i.title.includes("مولودية الجزائر تستأنف تدريباتها")), "الخبر الجزائري المنشور لا يتكرر في الجولة التالية");
+  } finally {
+    globalThis.fetch = origFetch;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test("نمو: خدمة النمو لا تُشغّل نفسها في اختبارات rssItems بلا تفعيل صريح، وفشل الشبكة أو رفض sendPoll لا يوقف الأخبار ولا يحفظ ذاكرة وهمية", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "growth-safe-"));
+  const stFile = path.join(dir, "state.json");
+  const worldItem = {
+    title: "أرسنال يفوز على نيوكاسل في قمة البريميرليغ", summary: "المدفعجية حققوا فوزاً ثميناً على نيوكاسل في الدوري الإنجليزي.",
+    link: "https://www.kooora.com/safe-1", canonicalLink: "https://www.kooora.com/safe-1", timestamp: NOW - 15 * 60000, categories: [], imageUrl: "",
+  };
+
+  let apiCallsWhenDisabled = 0;
+  const origFetchOff = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (!String(url).includes("api.telegram.org")) throw new Error("unexpected non-telegram url in offline test: " + url);
+    return mockResp(200, { ok: true, result: { message_id: 77 } });
+  };
+  let rOff;
+  try {
+    rOff = await runAutopost({
+      mode: "news", maxNews: 1, rssItems: [worldItem], fetchBodies: false, includeStatements: false,
+      skipMatchCoverage: true, skipVideos: true, stateFile: stFile, nowMs: NOW,
+      growthOptions: { apiFn: async () => { apiCallsWhenDisabled++; return { ok: true, data: { message_id: 1 } }; } },
+    });
+  } finally {
+    globalThis.fetch = origFetchOff;
+  }
+  assert.equal(rOff.ok, true);
+  assert.equal(rOff.newsCount, 1, "الأخبار تُنشر بشكل طبيعي بدون خدمة النمو");
+  assert.equal(rOff.growthWelcomeCount, 0);
+  assert.equal(rOff.growthPollCount, 0);
+  assert.equal(apiCallsWhenDisabled, 0, "صفر استدعاءات لخدمة النمو عند غياب enableGrowth وتمرير rssItems");
+
+  // عند تفعيلها صراحة في بيئة شبكية فاشلة: الخدمة تبتلع فشل الشبكة بهدوء، وتنشر الأخبار، ولا تحفظ ذاكرة إرسال لم يحدث
+  const stFile2 = path.join(dir, "state2.json");
+  let attemptedApi = 0;
+  const origFetchSafe = globalThis.fetch;
+  let newsSentCount = 0;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    assert.ok(u.includes("api.telegram.org"), `لا شبكة خارجية في اختبار صمود خدمة النمو: ${u}`);
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    if (body.text || body.caption) newsSentCount++;
+    return mockResp(200, { ok: true, result: { message_id: 123 } });
+  };
+  let rFail;
+  try {
+  rFail = await runAutopost({
+    mode: "news", maxNews: 1, rssItems: [worldItem, { ...worldItem, title: "تشيلسي يتعادل مع أستون فيلا في الدوري الإنجليزي", link: "https://www.kooora.com/safe-2", canonicalLink: "https://www.kooora.com/safe-2" }],
+    fetchBodies: false, includeStatements: false, skipMatchCoverage: true, skipVideos: true,
+    enableGrowth: true, stateFile: stFile2, nowMs: NOW,
+    growthOptions: {
+      apiFn: async (method) => {
+        attemptedApi++;
+        if (method === "sendMessage") throw new Error("simulated network timeout");
+        if (method === "sendPoll") return { ok: false, description: "Bad Request: simulated rejection" };
+        return { ok: true };
+      },
+      localFixtures: [{ key: "fail-poll-1", kickoffMs: NOW + 3 * 3600 * 1000, leagueShortAr: "الرابطة الأولى", home: { ar: "مولودية الجزائر" }, away: { ar: "اتحاد الجزائر" } }],
+      espnMatches: [],
+      ignoreQuietHours: true,
+    },
+  });
+  } finally {
+    globalThis.fetch = origFetchSafe;
+  }
+  assert.equal(rFail.ok, true, "فشل شبكة خدمة النمو لا يُفشل المحرك الرئيسي");
+  assert.equal(rFail.newsCount, 1, "نشر الأخبار استمر رغم فشل خدمة النمو");
+  assert.ok(newsSentCount >= 1, "رسالة الخبر وصلت عبر fetch لتيليجرام الوهمي رغم رمي apiFn خطأً");
+  assert.equal(rFail.growthWelcomeCount, 0, "الترحيب الذي فشل إرساله لم يُحسب كمُرسل");
+  assert.equal(rFail.growthPollCount, 0, "الاستطلاع الذي رفضه تيليجرام لم يُحسب كمُرسل");
+  assert.ok(attemptedApi >= 2, "حاولت الخدمة فعلاً وأمسكت الخطأ داخلياً");
+  const stAfterFail = JSON.parse(fs.readFileSync(stFile2, "utf8"));
+  assert.equal(stAfterFail.growthWelcomeSentAt, 0, "لا يُحفظ growthWelcomeSentAt إلا بعد نجاح sendMessage");
+  assert.deepEqual(stAfterFail.growthPolls, {}, "لا يُحفظ مفتاح استطلاع في growthPolls إلا بعد نجاح sendPoll");
+
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 fs.rmSync(tmpRoot, { recursive: true, force: true });

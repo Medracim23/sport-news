@@ -65,6 +65,7 @@ import {
 
 import { runVideoCoverage, VIDEO_MEMORY_DAYS } from "./lib/video-posts.mjs";
 import { runOfficialLiveCoverage } from "./lib/official-live.mjs";
+import { runGrowthCoverage, POLL_MEMORY_MS } from "./lib/growth.mjs";
 
 /* ───────────── الإعدادات العامة القابلة للتعديل بسهولة ───────────── */
 
@@ -109,6 +110,8 @@ export function defaultState() {
     sentVideos: {},
     officialLive: {},
     officialLiveChecks: {},
+    growthPolls: {},
+    growthWelcomeSentAt: 0,
     lastGoalVideoAt: 0,
     lastExclusiveVideoAt: 0,
     lastVideoKind: "",
@@ -135,6 +138,8 @@ export function loadState(filePath) {
       sentVideos: raw.sentVideos && typeof raw.sentVideos === "object" ? raw.sentVideos : {},
       officialLive: raw.officialLive && typeof raw.officialLive === "object" ? raw.officialLive : {},
       officialLiveChecks: raw.officialLiveChecks && typeof raw.officialLiveChecks === "object" ? raw.officialLiveChecks : {},
+      growthPolls: raw.growthPolls && typeof raw.growthPolls === "object" ? raw.growthPolls : {},
+      growthWelcomeSentAt: Number(raw.growthWelcomeSentAt || 0) || 0,
       lastGoalVideoAt: Number(raw.lastGoalVideoAt || 0) || 0,
       lastExclusiveVideoAt: Number(raw.lastExclusiveVideoAt || 0) || 0,
       lastVideoKind: typeof raw.lastVideoKind === "string" ? raw.lastVideoKind : "",
@@ -191,6 +196,14 @@ export function pruneState(state, nowMs) {
       if (!Number.isFinite(Number(ts)) || Number(ts) < ocCutoff) delete state.officialLiveChecks[k];
     }
   }
+  // ذاكرة استطلاعات النمو تبقى 30 يوماً (لا نستطلع نفس المباراة مرتين)؛ ووقت الترحيب المثبّت دائم فلا يُحذف أبداً
+  if (state.growthPolls && typeof state.growthPolls === "object") {
+    const gpCutoff = nowMs - POLL_MEMORY_MS;
+    for (const [k, ts] of Object.entries(state.growthPolls)) {
+      if (!Number.isFinite(Number(ts)) || Number(ts) < gpCutoff) delete state.growthPolls[k];
+    }
+  }
+  state.growthWelcomeSentAt = Number(state.growthWelcomeSentAt || 0) || 0;
 
   const cleanMap = (obj) => {
     const out = {};
@@ -232,6 +245,8 @@ export function mergeStates(a, b) {
       sentVideos: raw.sentVideos && typeof raw.sentVideos === "object" ? raw.sentVideos : {},
       officialLive: raw.officialLive && typeof raw.officialLive === "object" ? raw.officialLive : {},
       officialLiveChecks: raw.officialLiveChecks && typeof raw.officialLiveChecks === "object" ? raw.officialLiveChecks : {},
+      growthPolls: raw.growthPolls && typeof raw.growthPolls === "object" ? raw.growthPolls : {},
+      growthWelcomeSentAt: Number(raw.growthWelcomeSentAt || 0) || 0,
       lastGoalVideoAt: Number(raw.lastGoalVideoAt || 0) || 0,
       lastExclusiveVideoAt: Number(raw.lastExclusiveVideoAt || 0) || 0,
       lastVideoKind: typeof raw.lastVideoKind === "string" ? raw.lastVideoKind : "",
@@ -263,6 +278,8 @@ export function mergeStates(a, b) {
   out.sentVideos = mergeTsMap(sa.sentVideos, sb.sentVideos);
   out.officialLive = mergeTsMap(sa.officialLive, sb.officialLive);
   out.officialLiveChecks = mergeTsMap(sa.officialLiveChecks, sb.officialLiveChecks);
+  out.growthPolls = mergeTsMap(sa.growthPolls, sb.growthPolls);
+  out.growthWelcomeSentAt = Math.max(Number(sa.growthWelcomeSentAt || 0), Number(sb.growthWelcomeSentAt || 0));
   out.lastGoalVideoAt = Math.max(Number(sa.lastGoalVideoAt || 0), Number(sb.lastGoalVideoAt || 0));
   out.lastExclusiveVideoAt = Math.max(Number(sa.lastExclusiveVideoAt || 0), Number(sb.lastExclusiveVideoAt || 0));
 
@@ -555,6 +572,18 @@ async function runFullBodyNews(ctx) {
     if (candidates.length === 0) break;
 
     const slice = candidates.slice(0, Math.min(5, Math.max(1, maxCount - published.length + 3)));
+    // نبضة جزائرية متوازنة: فرصة واحدة مضمونة لأهم خبر جزائري طازج (الرابطة/أنديتنا أو المنتخب) في الدفعة الواحدة
+    // عند توفره دون المساس بسقف maxCount الإجمالي ودون تغيير قالب الخبر ولا ترتيب getEligibleNews.
+    if (
+      ctx.boostAlgeria !== false &&
+      maxCount >= 2 &&
+      !published.some((p) => p.bucket === "algeria-league" || p.bucket === "algeria-stars")
+    ) {
+      const localPick = candidates.find((c) => c.bucket === "algeria-league" || c.bucket === "algeria-stars");
+      if (localPick) {
+        slice.splice(0, slice.length, localPick, ...slice.filter((c) => c.canonicalLink !== localPick.canonicalLink));
+      }
+    }
     for (const c of slice) triedLinks.add(c.canonicalLink);
 
     // جلب متون الدفعة بالتوازي لسرعة التنفيذ
@@ -1113,6 +1142,7 @@ export async function runAutopost(options = {}) {
     tips: options.tips ?? loadTips(),
     articles: options.articles ?? loadSiteArticles(),
     rssItems: options.rssItems ?? null,
+    boostAlgeria: options.boostAlgeria,
   };
 
   const matchResult = matchesEnabled
@@ -1179,6 +1209,33 @@ export async function runAutopost(options = {}) {
     }
   }
 
+  // حزمة نمو القناة العضوي: رسالة ترحيبية مثبتة بزر مشاركة (مرة واحدة فقط) + استطلاعات توقعات للقمم الجزائرية والكبرى (فاصل 20 ساعة).
+  // تُرسل بقوالب مستقلة ولا تغيّر قالب الأخبار ولا تدخل في newsCount. تعمل تلقائياً في الجولات الحية auto/news بلا تعديل workflows.
+  const growthEnabled =
+    options.skipGrowth !== true &&
+    !isManualOnly &&
+    (options.enableGrowth === true ||
+      (!Array.isArray(options.rssItems) && (mode === "auto" || mode === "news")));
+
+  let growthResult = { ok: true, items: [], count: 0, welcomeCount: 0, pollCount: 0 };
+  if (growthEnabled) {
+    try {
+      const go = options.growthOptions && typeof options.growthOptions === "object" ? options.growthOptions : {};
+      growthResult = await runGrowthCoverage(
+        { state, nowMs, chatId, dryRun, persist },
+        {
+          ...go,
+          espnFixtures: go.espnFixtures !== undefined ? go.espnFixtures : options.espnFixtures,
+          fetchEspnJson: go.fetchEspnJson !== undefined ? go.fetchEspnJson : options.fetchEspnJson,
+          pollLeagues: go.pollLeagues !== undefined ? go.pollLeagues : options.pollLeagues,
+        }
+      );
+    } catch (err) {
+      console.log(`تنبيه خدمة نمو القناة (لا يوقف نشر الأخبار): ${String(err?.message || err).slice(0, 120)}`);
+      growthResult = { ok: true, items: [], count: 0, welcomeCount: 0, pollCount: 0 };
+    }
+  }
+
   let videoResult = { ok: true, items: [], count: 0, goalVideosCount: 0, exclusiveVideosCount: 0 };
   if (videosEnabled) {
     try {
@@ -1197,7 +1254,7 @@ export async function runAutopost(options = {}) {
   }
 
   const newsRes = await runFullBodyNews(ctx);
-  const combinedItems = [...(officialLiveResult.items || []), ...(matchResult.items || []), ...(videoResult.items || []), ...(newsRes.items || [])];
+  const combinedItems = [...(growthResult.items || []), ...(officialLiveResult.items || []), ...(matchResult.items || []), ...(videoResult.items || []), ...(newsRes.items || [])];
 
   // تصريحات اللاعبين والمدربين الحقيقية من المتون المجلوبة (حتى تصريح واحد مميز في الجولة بلا تكرار ولا روابط خارجية)
   const publishedStatements = [];
@@ -1240,6 +1297,8 @@ export async function runAutopost(options = {}) {
     liveCount: matchResult.liveCount || 0,
     officialLiveCount: officialLiveResult.count || 0,
     officialLiveItems: officialLiveResult.items || [],
+    growthWelcomeCount: growthResult.welcomeCount || 0,
+    growthPollCount: growthResult.pollCount || 0,
     statementsCount: publishedStatements.length,
     items: allItems,
     newsItems: newsRes.items || [],
