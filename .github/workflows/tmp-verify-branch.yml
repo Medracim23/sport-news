@@ -1,0 +1,31 @@
+name: tmp-verify-video-html-branch-only
+on:
+  push:
+    branches:
+      - arena/fb55317a-sport-news
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: قراءة HTML قناة t.me/s العامة والتحقق من وسم video ونظافة الكابشن
+        run: |
+          node -e '
+            (async () => {
+              const r = await fetch("https://t.me/s/SportNews2300", { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" } });
+              const h = await r.text();
+              const parts = h.split(/data-post="SportNews2300\//);
+              const recent = parts.slice(-14).map(p => p.split("\"")[0]);
+              console.log("Fetched t.me/s status=" + r.status + " total messages on page=" + (parts.length - 1) + " recent ids=" + recent.join(","));
+              for (const p of parts.slice(-14)) {
+                const id = p.split("\"")[0];
+                const vidCnt = (p.match(/<video[\s>]/g) || []).length;
+                const txtM = p.match(/<div class="tgme_widget_message_text[^"]*"[^>]*>([\s\S]*?)<\/div>/);
+                const rawTxt = txtM ? txtM[1] : "";
+                const plain = rawTxt.replace(/<br\s*\/?>/gi, " | ").replace(/<[^>]+>/g, "").slice(0, 210);
+                console.log("MID=" + id + " <video>count=" + vidCnt + " hasHttp=" + /https?:\/\/(?!cdn4\.telesco)/.test(rawTxt.replace(/href="[^"]*"/g,"")) + " text=" + plain);
+              }
+            })();
+          '
