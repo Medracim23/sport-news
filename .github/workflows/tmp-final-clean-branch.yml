@@ -1,0 +1,51 @@
+name: tmp-final-clean-branch-only
+on:
+  push:
+    branches:
+      - arena/68c52dd3-sport-news
+    paths:
+      - ".github/workflows/tmp-final-clean-branch.yml"
+permissions:
+  contents: read
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Strict targeted delete of the 3 filter-accident messages + legacy hihi stubs
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          node --input-type=module -e '
+            import { cleanLegacyStubs } from "./scripts/clean-legacy-stubs.mjs";
+            const token = process.env.TELEGRAM_BOT_TOKEN;
+            const chatId = process.env.TELEGRAM_CHAT_ID || "@SportNews2300";
+            const html = await (await fetch("https://t.me/s/SportNews2300?t=" + Date.now(), { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(20000) })).text();
+            const blocks = new Map();
+            for (const part of html.split(/data-post="SportNews2300\//).slice(1)) {
+              const id = Number(part.split(String.fromCharCode(34))[0]);
+              blocks.set(id, part.replace(/<[^>]+>/g, " "));
+            }
+            const guards = [
+              { id: 236, test: (t) => t.includes("الصحافة البيئية") && t.includes("وزير الاتصال") },
+              { id: 239, test: (t) => t.includes("وفاة") && t.includes("مولودية") },
+              { id: 240, test: (t) => t.includes("رسائل التعزية") && t.includes("الحادث") },
+            ];
+            for (const g of guards) {
+              const txt = blocks.get(g.id) || "";
+              if (!g.test(txt)) { console.log("REFUSED_ID_NOT_MATCHING_GUARD:", g.id); continue; }
+              const r = await fetch("https://api.telegram.org/bot" + token + "/deleteMessage", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ chat_id: chatId, message_id: g.id }), signal: AbortSignal.timeout(10000)
+              });
+              const j = await r.json();
+              console.log("delete", g.id, "ok=", Boolean(j && j.ok));
+              await new Promise((res) => setTimeout(res, 500));
+            }
+            const cleanRes = await cleanLegacyStubs(process.env);
+            console.log("legacy hihi stubs deleted count:", (cleanRes.deleted || []).length, (cleanRes.deleted || []).join(","));
+          '
