@@ -265,6 +265,8 @@ export function getEligibleNews(rawItems, state, nowMs) {
 
   for (const item of rawItems) {
     if (!Number.isFinite(item.timestamp)) continue; // لا ننشر خبراً بلا تاريخ نشر واضح
+    // عناوين الفيديو (مثل «فيديو: ...») لا تُنشر كنص — نتخطاها تماماً
+    if (/^\s*فيديو\s*[:：|–-]/.test(String(item.title || ""))) continue;
 
     const ageMs = nowMs - item.timestamp;
     // أخبار طازجة فقط (آخر 12 ساعة) ولا تواريخ مستقبلية مشوشة (مسموح تفاوت ساعات قليل لفرق التوقيت)
