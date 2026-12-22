@@ -1,4 +1,4 @@
-name: قراءة بنية بطاقة الكاتب في كووورة (مؤقت للقراءة فقط)
+name: اختبار الاستخراج المُعدّل على 12 مقال كووورة حقيقي (مؤقت)
 
 on:
   push:
@@ -11,42 +11,45 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
-      - name: فحص وسوم بطاقة الكاتب
+      - name: جلب كود الفرع الحالي لاختبار extractArticleParagraphs
+        uses: actions/checkout@v4
+
+      - name: استخراج 12 مقالاً حياً من كووورة وفحص السيرة ونهاية المتن
         run: |
           node --input-type=module <<'EOF'
+          import { extractArticleParagraphs, isSufficientBody } from "./scripts/lib/article-body.mjs";
           const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+          const dec = (s) => String(s || "").replace(/<!\[CDATA\[|\]\]>/g, "").replace(/&amp;/g, "&").trim();
           const rss = await (await fetch("https://feeds.footballco.com/kooora/feed/6p5bsxot7te8yick", { headers: { "User-Agent": UA } })).text();
-          const items = rss.match(/<item\b[\s\S]*?<\/item>/gi) || [];
-          const urls = [];
-          for (const it of items) {
-            const m = it.match(/<link>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/link>/i) || it.match(/<guid[^>]*>(?:<!\[CDATA\[)?(https?:[^\]<]+)/i);
-            if (m) urls.push(m[1].trim());
-          }
-          console.log(`::notice title=items=${items.length} urls=${urls.length}::` + urls.slice(0, 5).join("  ||  "));
-          let n = 0;
-          for (const u of urls.slice(0, 8)) {
-            if (n >= 3) break;
+          const items = (rss.match(/<item\b[\s\S]*?<\/item>/gi) || []).slice(0, 12).map((it) => {
+            const lm = it.match(/<link>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/link>/i);
+            const tm = it.match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i);
+            return { url: lm ? dec(lm[1]) : "", title: tm ? dec(tm[1]) : "" };
+          }).filter((x) => x.url);
+
+          const results = await Promise.all(items.map(async (it) => {
             try {
-              const r = await fetch(u, { headers: { "User-Agent": UA, "Accept-Language": "ar" }, redirect: "follow" });
-              if (!r.ok) continue;
+              const r = await fetch(it.url, { headers: { "User-Agent": UA, "Accept-Language": "ar" } });
+              if (!r.ok) return { ok: false, why: "HTTP " + r.status, title: it.title };
               const html = await r.text();
-              const clean = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ");
-              const idxBio = clean.indexOf("تمثل الصحافة") >= 0 ? clean.indexOf("تمثل الصحافة") : clean.search(/حساباتي على منصات|تشكيلتي المفضلة|بدأ شغفي بكرة القدم مبكرا/);
-              const authorCls = [...clean.matchAll(/<(?:div|section)\b[^>]*class="[^"]*(?:author|bio|writer)[^"]*"[^>]*>/gi)].map(m => m[0]).slice(0, 6);
-              n++;
-              const info = `url=${u} status=${r.status} bioIdx=${idxBio} authorTags=${authorCls.join(" ~ ").slice(0, 300)}`;
-              if (idxBio >= 0) {
-                const before = clean.slice(Math.max(0, idxBio - 1100), idxBio + 60).replace(/\s+/g, " ");
-                console.log(`::notice title=بطاقة الكاتب #${n} وسوم قبلها::${before.slice(0, 1200)}`);
-                console.log(`::notice title=معلومات الصفحة #${n}::${info.slice(0, 900)}`);
-              } else {
-                const pAll = [...clean.matchAll(/<article\b[\s\S]*?<\/article>/gi)].map(x => x[0]);
-                console.log(`::notice title=لا بطاقة هذه الصفحة #${n} articleLen=${pAll.map(s=>s.length).join(",")}::${info.slice(0, 600)}`);
-              }
+              const paras = extractArticleParagraphs(html, { title: it.title, summary: "", link: it.url, sourceName: "كووورة" });
+              const joined = paras.join(" ");
+              const leak = /تمثل الصحافة|حساباتي على منصات|أغوص في تغطية|تنوعت تجربتي|تشكيلتي المفضلة|جريدة التحرير|على موقع كووورة|بدأ شغفي بكرة القدم مبكر|بدأت رحلتي في عالم|كتيبة كووورة|Senior Editor/.test(joined);
+              return { ok: isSufficientBody(paras), n: paras.length, len: joined.length, leak, last: paras[paras.length - 1] || "", title: it.title };
             } catch (e) {
-              console.log(`::notice title=خطأ #${u.slice(0,50)}::${String(e.message).slice(0, 120)}`);
+              return { ok: false, why: String(e.message).slice(0, 60), title: it.title };
             }
+          }));
+
+          const testedOk = results.filter(r => r.ok).length;
+          const leaks = results.filter(r => r.leak).length;
+          console.log(`::notice title=ملخص 12 مقالاً حقيقياً من كووورة::متن_كافٍ=${testedOk}/${results.length} — تسريب_سيرة_الكاتب=${leaks}`);
+          for (let i = 0; i < Math.min(results.length, 7); i++) {
+            const r = results[i];
+            const line = `[${i + 1}] ${r.title.slice(0, 35)} | نبذة: ${r.n || 0} فقرة/${r.len || 0}ح | leak=${Boolean(r.leak)} | آخر فقرة: «${(r.last || r.why || "").slice(-160)}»`;
+            console.log(`::notice title=فحص مقال ${i + 1}::${line.replace(/\r?\n/g, " ")}`);
           }
+          if (leaks > 0) process.exit(1);
           EOF

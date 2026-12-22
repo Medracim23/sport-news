@@ -72,7 +72,11 @@ const PROMO_OR_JUNK_RE =
 
 // ذيل كووورة أسفل المقال يحتوي بطاقة تعريفية بالكاتب (سيرته الشخصية وموقع كووورة) تليها روابط مقالاته السابقة — هذا ليس متن الخبر.
 const AUTHOR_BIO_TAIL_RE =
-  /على موقع كووورة|صحفي متخصص في الكرة|بدأت رحلتي في عالم|نشرت خلال عملي في كووورة|تشكيلتي المفضلة عبر التاريخ|كتيبة كووورة|من بوابة جريدة التحرير/i;
+  /على موقع كووورة|صحفي متخصص في الكرة|بدأت رحلتي في عالم|نشرت خلال عملي في كووورة|تشكيلتي المفضلة عبر التاريخ|كتيبة كووورة|من بوابة جريدة التحرير|تمثل الصحافة والكتابة|حساباتي على منصات التواصل الاجتماعي/i;
+
+// إشارات بداية بطاقة تعريف كاتب كووورة المتنوعة (تُطبّق فقط في نطاق كووورة ولا تمسّ مقالات سكاي أو RT):
+const KOOORA_BIO_START_RE =
+  /صحفي متخصص في الكرة|على موقع كووورة|بدأت رحلتي في عالم|بدأت رحلتي مع الكرة|نشرت خلال عملي في كووورة|كتيبة كووورة|تشكيلتي المفضلة عبر التاريخ|تمثل الصحافة والكتابة|أغوص في تغطية وتحليل|تنوعت تجربتي بين عدة مواقع|حساباتي على منصات التواصل الاجتماعي|بدأ شغفي بكرة القدم مبكر|ومع مرور السنوات وازدياد انجذابي لكرة القدم/;
 
 function stripScriptsAndStyles(html) {
   return String(html || "")
@@ -309,13 +313,26 @@ export function extractArticleParagraphs(html, item = {}) {
   }
 
   if (host.includes("kooora.com") || host.includes("footballco.com") || /كووورة/.test(item.sourceName || "")) {
-    const scope = outerArticleScope(cleanHtml);
+    // بنية كووورة الحقيقية: متن الخبر يأتي قبل <div class="fco-without-article-body"> الذي يضم <section class="fco-author-bio"> (بطاقة تعريف الكاتب)
+    // وأي روابط مقالات سابقة. نقصّ الصفحة عند بداية هذا الحاوي بعد إزالة بطاقة الكاتب من الأصل لضمان عدم ابتلاع outerArticleScope لها.
+    let bodyHtml = cleanHtml.replace(
+      /<section\b[^>]*class="[^"]*fco-author-bio[^"]*"[^>]*>[\s\S]*?<\/section>/gi,
+      " "
+    );
+    const slotCut = bodyHtml.search(
+      /class="[^"]*fco-without-article-body|class="[^"]*fco-end-of-article-slot|class="[^"]*fco-author-bio/i
+    );
+    if (slotCut > 0) bodyHtml = bodyHtml.slice(0, slotCut);
+
+    const scope = outerArticleScope(bodyHtml);
     const allParas = collectParagraphTags(scope).filter((p) => !p.isLinkHeavy);
-    // نقطع المجموع عند أول سطر من بطاقة الكاتب التعريفية أسفل المقال حتى لا تتسلّل سيرته ولا روابط مقالاته اللاحقة
-    const bioIdx = allParas.findIndex((p) => AUTHOR_BIO_TAIL_RE.test(p.text));
+    // شبكة أمان نصية: نقطع المجموع عند أول سطر من بطاقة الكاتب التعريفية أسفل المقال حتى لا تتسلّل سيرته ولا تشكيلته المفضلة ولا حساباته
+    const bioIdx = allParas.findIndex(
+      (p) => KOOORA_BIO_START_RE.test(p.text) || AUTHOR_BIO_TAIL_RE.test(p.text)
+    );
     const paras = bioIdx >= 0 ? allParas.slice(0, bioIdx) : allParas;
     const clean = dedupAndClean(paras, { minLen: 35, title: item.title });
-    return clean.length >= 2 ? clean : longestParagraphBlockFallback(cleanHtml, item);
+    return clean.length >= 2 ? clean : longestParagraphBlockFallback(bodyHtml, item);
   }
 
   if (host.includes("skynewsarabia.com") || /سكاي نيوز/.test(item.sourceName || "")) {
