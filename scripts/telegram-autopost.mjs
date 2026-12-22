@@ -64,6 +64,7 @@ import {
 } from "./lib/match-live.mjs";
 
 import { runVideoCoverage, VIDEO_MEMORY_DAYS } from "./lib/video-posts.mjs";
+import { runOfficialLiveCoverage } from "./lib/official-live.mjs";
 
 /* ───────────── الإعدادات العامة القابلة للتعديل بسهولة ───────────── */
 
@@ -106,6 +107,8 @@ export function defaultState() {
     articleSentAt: {},
     tipSentAt: {},
     sentVideos: {},
+    officialLive: {},
+    officialLiveChecks: {},
     lastGoalVideoAt: 0,
     lastExclusiveVideoAt: 0,
     lastVideoKind: "",
@@ -130,6 +133,8 @@ export function loadState(filePath) {
       articleSentAt: raw.articleSentAt && typeof raw.articleSentAt === "object" ? raw.articleSentAt : {},
       tipSentAt: raw.tipSentAt && typeof raw.tipSentAt === "object" ? raw.tipSentAt : {},
       sentVideos: raw.sentVideos && typeof raw.sentVideos === "object" ? raw.sentVideos : {},
+      officialLive: raw.officialLive && typeof raw.officialLive === "object" ? raw.officialLive : {},
+      officialLiveChecks: raw.officialLiveChecks && typeof raw.officialLiveChecks === "object" ? raw.officialLiveChecks : {},
       lastGoalVideoAt: Number(raw.lastGoalVideoAt || 0) || 0,
       lastExclusiveVideoAt: Number(raw.lastExclusiveVideoAt || 0) || 0,
       lastVideoKind: typeof raw.lastVideoKind === "string" ? raw.lastVideoKind : "",
@@ -173,6 +178,19 @@ export function pruneState(state, nowMs) {
   for (const [k, ts] of Object.entries(state.sentVideos)) {
     if (!Number.isFinite(Number(ts)) || Number(ts) < videoCutoff) delete state.sentVideos[k];
   }
+  // ذاكرة منشورات البث الرسمي تبقى 30 يوماً حتى لا يُعاد نشر البث نفسه، وفحوص المرشحين السلبية يوم واحد فقط
+  if (state.officialLive && typeof state.officialLive === "object") {
+    const olCutoff = nowMs - 30 * DAY_MS;
+    for (const [k, ts] of Object.entries(state.officialLive)) {
+      if (!Number.isFinite(Number(ts)) || Number(ts) < olCutoff) delete state.officialLive[k];
+    }
+  }
+  if (state.officialLiveChecks && typeof state.officialLiveChecks === "object") {
+    const ocCutoff = nowMs - DAY_MS;
+    for (const [k, ts] of Object.entries(state.officialLiveChecks)) {
+      if (!Number.isFinite(Number(ts)) || Number(ts) < ocCutoff) delete state.officialLiveChecks[k];
+    }
+  }
 
   const cleanMap = (obj) => {
     const out = {};
@@ -212,6 +230,8 @@ export function mergeStates(a, b) {
       articleSentAt: raw.articleSentAt && typeof raw.articleSentAt === "object" ? raw.articleSentAt : {},
       tipSentAt: raw.tipSentAt && typeof raw.tipSentAt === "object" ? raw.tipSentAt : {},
       sentVideos: raw.sentVideos && typeof raw.sentVideos === "object" ? raw.sentVideos : {},
+      officialLive: raw.officialLive && typeof raw.officialLive === "object" ? raw.officialLive : {},
+      officialLiveChecks: raw.officialLiveChecks && typeof raw.officialLiveChecks === "object" ? raw.officialLiveChecks : {},
       lastGoalVideoAt: Number(raw.lastGoalVideoAt || 0) || 0,
       lastExclusiveVideoAt: Number(raw.lastExclusiveVideoAt || 0) || 0,
       lastVideoKind: typeof raw.lastVideoKind === "string" ? raw.lastVideoKind : "",
@@ -241,6 +261,8 @@ export function mergeStates(a, b) {
   out.articleSentAt = mergeTsMap(sa.articleSentAt, sb.articleSentAt);
   out.tipSentAt = mergeTsMap(sa.tipSentAt, sb.tipSentAt);
   out.sentVideos = mergeTsMap(sa.sentVideos, sb.sentVideos);
+  out.officialLive = mergeTsMap(sa.officialLive, sb.officialLive);
+  out.officialLiveChecks = mergeTsMap(sa.officialLiveChecks, sb.officialLiveChecks);
   out.lastGoalVideoAt = Math.max(Number(sa.lastGoalVideoAt || 0), Number(sb.lastGoalVideoAt || 0));
   out.lastExclusiveVideoAt = Math.max(Number(sa.lastExclusiveVideoAt || 0), Number(sb.lastExclusiveVideoAt || 0));
 
@@ -1130,6 +1152,33 @@ export async function runAutopost(options = {}) {
       Boolean(options.videoOptions) ||
       (!Array.isArray(options.rssItems) && (mode === "auto" || mode === "news")));
 
+  // خدمة «البث المباشر الرسمي والمجاني»: تفحص قنوات يوتيوب الرسمية (EPTV بقنواتها، CAF TV، FIFA) وتنشر رابط البث الحي الحقيقي فقط.
+  // رسالة مستقلة صادقة بلا معاينة (disablePreview = true) ولا تُغيّر قالب الأخبار ولا قيود منشورات الأخبار.
+  // في اختبارات الأخبار التي تمرّر rssItems كمصفوفة لا تعمل (فلا تُجري أي اتصال شبكي غير مقصود) إلا إذا فُعّلت صراحة أو مُرّر fetch لها.
+  const officialLiveEnabled =
+    options.skipOfficialLive !== true &&
+    !isManualOnly &&
+    (options.enableOfficialLive === true ||
+      (!Array.isArray(options.rssItems) && (mode === "auto" || mode === "news")));
+
+  let officialLiveResult = { ok: true, items: [], count: 0 };
+  if (officialLiveEnabled) {
+    try {
+      officialLiveResult = await runOfficialLiveCoverage(
+        { state, nowMs, chatId, dryRun, persist },
+        {
+          fetchImpl: options.officialLiveFetch,
+          publishFn: options.officialLivePublishFn,
+          sources: options.officialLiveSources,
+          maxPostsPerRun: options.officialLiveMaxPostsPerRun,
+        }
+      );
+    } catch (err) {
+      console.log(`تنبيه خدمة البث المباشر الرسمي (لا يوقف نشر الأخبار): ${String(err?.message || err).slice(0, 120)}`);
+      officialLiveResult = { ok: true, items: [], count: 0 };
+    }
+  }
+
   let videoResult = { ok: true, items: [], count: 0, goalVideosCount: 0, exclusiveVideosCount: 0 };
   if (videosEnabled) {
     try {
@@ -1148,7 +1197,7 @@ export async function runAutopost(options = {}) {
   }
 
   const newsRes = await runFullBodyNews(ctx);
-  const combinedItems = [...(matchResult.items || []), ...(videoResult.items || []), ...(newsRes.items || [])];
+  const combinedItems = [...(officialLiveResult.items || []), ...(matchResult.items || []), ...(videoResult.items || []), ...(newsRes.items || [])];
 
   // تصريحات اللاعبين والمدربين الحقيقية من المتون المجلوبة (حتى تصريح واحد مميز في الجولة بلا تكرار ولا روابط خارجية)
   const publishedStatements = [];
@@ -1189,6 +1238,8 @@ export async function runAutopost(options = {}) {
     exclusiveVideosCount: videoResult.exclusiveVideosCount || 0,
     lineupsCount: matchResult.lineupsCount || 0,
     liveCount: matchResult.liveCount || 0,
+    officialLiveCount: officialLiveResult.count || 0,
+    officialLiveItems: officialLiveResult.items || [],
     statementsCount: publishedStatements.length,
     items: allItems,
     newsItems: newsRes.items || [],

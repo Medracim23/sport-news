@@ -76,6 +76,13 @@ import {
 import { parseNotifyArgs } from "./telegram-notify.mjs";
 import { hasActiveOtherRun, runHeartbeatGuard } from "./heartbeat-guard.mjs";
 import { findLegacyStubIds } from "./clean-legacy-stubs.mjs";
+import {
+  OFFICIAL_LIVE_SOURCES,
+  classifyOfficialLiveTitle,
+  extractOfficialPageCandidates,
+  extractLiveVideoRenderers,
+  runOfficialLiveCoverage,
+} from "./lib/official-live.mjs";
 
 let passed = 0;
 function test(name, fn) {
@@ -2292,6 +2299,323 @@ await test("نافذة الليغا الحقلية (~42 ساعة بعد مبار
   assert.equal(r.goalVideosCount, 1, "نُشر فيديو هدف مبابي (~40 ساعة بعد نشره ولكنه من الجولة الحالية)!");
   assert.ok(sent[0].caption.includes("مبابي") && sent[0].caption.includes("65'") && sent[0].caption.includes("ريال مدريد"), `كابشن عربي صحيح للمسجّل والدقيقة: ${sent[0].caption}`);
   assert.ok(st.sentVideos["vid:VMB"], "حُفظ فيديو المقطع VMB في الذاكرة فلا يُعاد!");
+});
+
+
+/* ═════════════ اختبارات خدمة «البث المباشر الرسمي والمجاني» (بلا أي شبكة حقيقية ولا رسائل تجريبية) ═════════════ */
+
+function ytPageFromData(initialData) {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><script>var ytInitialData = ${JSON.stringify(initialData)};</script></body></html>`;
+}
+
+function channelCardsHtml(items) {
+  // عناصر خام لصفحة /streams أو /live تحتوي مرشحين أو فيديوهات قديمة
+  return ytPageFromData({
+    contents: {
+      twoColumnBrowseResultsRenderer: {
+        tabs: [{ tabRenderer: { content: { richGridRenderer: { contents: items.map((it) => ({ richItemRenderer: { content: it } })) } } } }],
+      },
+    },
+  });
+}
+
+function liveVideoRenderer(id, ownerId, ownerName, title, opts = {}) {
+  const badges = opts.upcoming
+    ? [{ metadataBadgeRenderer: { style: "BADGE_STYLE_TYPE_UPCOMING", label: "مجدول" } }]
+    : opts.live === false
+      ? []
+      : [{ metadataBadgeRenderer: { icon: { iconType: "LIVE" }, style: "BADGE_STYLE_TYPE_LIVE_NOW", label: "مباشر" } }];
+  const vr = {
+    videoId: id,
+    title: { runs: [{ text: title }] },
+    ownerText: { runs: [{ text: ownerName, navigationEndpoint: { browseEndpoint: { browseId: ownerId } } }] },
+    badges,
+  };
+  if (opts.upcoming) {
+    vr.upcomingEventData = { startTime: "1790000000" };
+    vr.viewCountText = { runs: [{ text: "sẽ bắt đầu / سيبدأ البث قريباً" }] };
+  } else if (opts.live !== false) {
+    vr.viewCountText = { runs: [{ text: "850" }, { text: " يشاهدون الآن" }] };
+  } else {
+    vr.lengthText = { simpleText: "1:45:10" };
+    vr.publishedTimeText = { simpleText: "تم البث أمس" };
+  }
+  return { videoRenderer: vr };
+}
+
+function searchLiveHtml(renderers) {
+  return ytPageFromData({
+    contents: {
+      twoColumnSearchResultsRenderer: {
+        primaryContents: {
+          sectionListRenderer: {
+            contents: [{ itemSectionRenderer: { contents: renderers } }],
+          },
+        },
+      },
+    },
+  });
+}
+
+function mockFetchFromRoutes(routes, urlLog) {
+  return async (url) => {
+    const u = String(url);
+    if (urlLog) urlLog.push(u);
+    for (const [pattern, body] of routes) {
+      const hit = typeof pattern === "function" ? pattern(u) : u.includes(pattern);
+      if (hit) {
+        const payload = typeof body === "function" ? body(u) : body;
+        if (payload instanceof Error) throw payload;
+        return { ok: true, status: 200, url: u, text: async () => String(payload) };
+      }
+    }
+    return { ok: false, status: 404, url: u, text: async () => "" };
+  };
+}
+
+await test("البث الرسمي المباشر: مرشّح العناوين يقبل المباريات الحقيقية ويرفض نشرات EPTV والاستوديوهات والملخصات والمحاكاة وWatchalong والـNo Footage", () => {
+  const good = [
+    "مباشر | شباب بلوزداد ضد شبيبة القبائل — الرابطة الأولى",
+    "مباراة مولودية الجزائر ووفاق سطيف بث مباشر",
+    "LIVE: MC Alger vs JS Saoura | CAF Champions League",
+    "مباشر: الجزائر vs بوركينا فاسو - تصفيات كأس أمم إفريقيا",
+    "CAF CONFEDERATION CUP LIVE: USM Alger vs CS Sfaxien",
+  ];
+  for (const t of good) {
+    assert.equal(classifyOfficialLiveTitle(t).ok, true, `يجب قبول عنوان المباراة الحقيقي: ${t}`);
+  }
+
+  const bad = [
+    "نشرة أخبار - الحادية عشر | 22-12-2026",
+    "صباح الإخبارية | بث مباشر",
+    "موجز أخبار الساعة",
+    "بث مباشر | النشرة الرئيسة للتلفزيون الجزائري",
+    "Match Highlights USM Alger 2-2 CS Sfaxien | CAF TV",
+    "ملخص مباراة مولودية الجزائر وشبيبة القبائل",
+    "إعادة مباراة ... بث مباشر المباراة كاملة",
+    "برنامج ضربة البداية — استوديو الجولة 13 مباشر",
+    "مباشر استوديو مباراة شباب بلوزداد ضد شبيبة القبائل — برنامج تحليلي",
+    "🔥 بث مباشر | الترجي التونسي × الترجي الجرجيسي 🔴⚽ تحليل مباشر وتفاعل مع المباراة LIVE",
+    "Chelsea vs Aston Villa LIVE | English Premier League 2026-27 | Live Football Updates | Watchalong",
+    "LIVE: Munhumutapa Cup FINAL | Scottland v FC Platinum | Score & Stats (No Match Footage)",
+    "بث مباشر - ستوديو 93.7 لتغطية مباريات الدوري",
+    "مباراة مولودية الجزائر vs وفاق سطيف — محاكاة PES eFootball",
+    "LIVE Football Match simulation PES 2026",
+    "🔴 LIVE - PREMIER FOOTBALL SHOW! 🔴 Supa Strikas TOP OF THE LEAGUE ⚽ Soccer Marathon",
+    "مؤتمر صحفي للمدرب قبل مباراة الجزائر وزامبيا",
+    "الحصة التدريبية للمنتخب الوطني استعداداً للمباراة",
+    "مسلسل الدراما الجزائرية حلقة 12 — مباشر",
+  ];
+  for (const t of bad) {
+    assert.equal(classifyOfficialLiveTitle(t).ok, false, `يجب رفض المحتوى غير المباراة: ${t}`);
+  }
+});
+
+await test("البث الرسمي المباشر: فخ watch المحجوب (LOGIN_REQUIRED مع isLive:true جانبية) والفيديوهات المسجلة وUpcoming لا ينشرون شيئاً أبداً", async () => {
+  // 1) صفحة /live لقناة EPTV عندما لا تبث: تحتوي videoId لفيديوهات قديمة (كما ظهر CIS7VyRNOlY في المسبار F)
+  const tv1 = OFFICIAL_LIVE_SOURCES.find((s) => s.key === "eptv-tv1");
+  const notLivePage = channelCardsHtml([
+    { videoRenderer: { videoId: "OldMatchRec1", title: { simpleText: "مباراة شبيبة القبائل ومولودية سابقة" }, lengthText: { simpleText: "1:32:40" }, publishedTimeText: { simpleText: "تم البث قبل 3 سنوات" } } },
+    { lockupViewModel: { contentId: "OldLiveVid02", metadata: { lockupMetadataViewModel: { title: { content: "برنامج أخبار التلفزيون" } } } } },
+  ]);
+  const cands = extractOfficialPageCandidates(notLivePage, tv1.liveUrls[0], tv1.channelIds);
+  assert.equal(cands.length, 0, "الفيديوهات المسجلة ذات المدة ونشرات البرامج لا تدخل مرشحي الفحص إطلاقاً");
+
+  // 2) صفحة تحاكي محتوى مقصوصاً يحتوي "playabilityStatus":"LOGIN_REQUIRED" و"isLive":true من فيديو مقترح لقناة مقرصنة
+  const trapHtml = searchLiveHtml([
+    // الفيديو المطلوب موجود لكنه فيديو مسجل قديم أو إعادة (live: false)
+    liveVideoRenderer("MatchRec999", tv1.channelIds[0], "EPTV TV1", "مباراة مباشرة ضد نجم بن عكنون", { live: false }),
+  ]) + `"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"يُرجى تسجيل الدخول لتأكيد أنك لست روبوت"}},"isLive":true,"videoId":"PirateLive999"`;
+
+  const itemsTv1 = tv1.channelIds[0];
+  const found = extractLiveVideoRenderers(trapHtml, tv1.channelIds).filter((x) => x.videoId === "MatchRec999");
+  assert.equal(found.length, 0, "وجود isLive:true في HTML العام لا يقبل فيديو مسجلاً حتى لو اسمه فيه مباشرة");
+
+  // 3) فحص متكامل عبر runAutopost: كل الأصناف المرفوضة في جولات متتالية لا تُرسل أي رسالة لتيليجرام
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "ol-refuse-"));
+  const stFile = path.join(stateDir, "state.json");
+  const origFetch = globalThis.fetch;
+  const origToken = process.env.TELEGRAM_BOT_TOKEN;
+  process.env.TELEGRAM_BOT_TOKEN = "fake-token-live-tests";
+  const tgMessages = [];
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes("api.telegram.org")) {
+      tgMessages.push(init && init.body ? JSON.parse(init.body) : {});
+      return { ok: true, status: 200, json: async () => ({ ok: true, result: { message_id: tgMessages.length } }) };
+    }
+    throw new Error("Unexpected external fetch: " + u);
+  };
+
+  try {
+    // أربع قنوات رسمية لكل منها مرشح يحمل كلمة «مباراة» لكن الفحص الحقيقي يرفضه لسبب مختلف:
+    const sources = [
+      { key: "s-news", priority: 1, labelAr: "قناة أ", channelIds: ["UC000000000000000001"], liveUrls: ["https://yt.test/a/live"] },
+      { key: "s-replay", priority: 2, labelAr: "قناة ب", channelIds: ["UC000000000000000002"], liveUrls: ["https://yt.test/b/live"] },
+      { key: "s-upcoming", priority: 3, labelAr: "قناة ج", channelIds: ["UC000000000000000003"], liveUrls: ["https://yt.test/c/live"] },
+      { key: "s-pirate-title", priority: 4, labelAr: "قناة د", channelIds: ["UC000000000000000004"], liveUrls: ["https://yt.test/d/live"] },
+      { key: "s-studio-title", priority: 5, labelAr: "قناة هـ", channelIds: ["UC000000000000000005"], liveUrls: ["https://yt.test/e/live"] },
+    ];
+    const ids = {
+      news: "VidNewsLive01",
+      replay: "VidReplayLive",
+      upcoming: "VidUpcomingL1",
+      pirate: "VidPirateCopy",
+      studio: "VidStudioTalk",
+    };
+    // نتأكد أن أطوال المعرفات 11 حرفاً بالضبط كي لا يتعارض مع التحقق الصارم
+    for (const k of Object.keys(ids)) ids[k] = (ids[k] + "Z").slice(0, 11);
+
+    const officialFetch = mockFetchFromRoutes([
+      ["yt.test/a/live", channelCardsHtml([{ videoId: ids.news, title: { simpleText: "نشرة أخبار المباريات مباشر" } }])],
+      ["yt.test/b/live", channelCardsHtml([{ videoId: ids.replay, title: { simpleText: "مباشر: إعادة مباراة سابقة ضد فريق" } }])],
+      ["yt.test/c/live", channelCardsHtml([{ videoId: ids.upcoming, title: { simpleText: "مباشر مباراة الفريقين القادمة" } }])],
+      ["yt.test/d/live", channelCardsHtml([{ videoId: ids.pirate, title: { simpleText: "مباشر مباراة حية" } }])],
+      ["yt.test/e/live", channelCardsHtml([{ videoId: ids.studio, title: { simpleText: "مباشر مباراة القمة تحليل استوديو" } }])],
+      // نتائج بحث الفحص الثانوي:
+      [`search_query=${ids.replay}`, searchLiveHtml([liveVideoRenderer(ids.replay, "UC000000000000000002", "قناة ب", "مباراة أضد فريق ضد آخر", { live: false })])],
+      [`search_query=${ids.upcoming}`, searchLiveHtml([liveVideoRenderer(ids.upcoming, "UC000000000000000003", "قناة ج", "مباراة ضد فريق — مجدولة", { upcoming: true })])],
+      // الفيديو موجود وحقيقي على يوتيوب لكنه من قناة مقرصنة متطفلة بمعرف channelId ليس قناة المصدر الرسمي!
+      [`search_query=${ids.pirate}`, searchLiveHtml([liveVideoRenderer(ids.pirate, "UCpirate99999999999", "قناة قرصنة متطفلة", "مباشر مباراة حية ضد أخرى")])],
+      [`search_query=${ids.studio}`, searchLiveHtml([liveVideoRenderer(ids.studio, "UC000000000000000005", "قناة هـ", "بث مباشر استوديو: الفريقان ضد التحليل — حلقة الاستوديو")])],
+    ]);
+
+    const r = await runAutopost({
+      mode: "auto", maxNews: 1, rssItems: [], nowMs: NOW + 5000, stateFile: stFile,
+      skipMatchCoverage: true, skipVideos: true, enableOfficialLive: true, officialLiveSources: sources, officialLiveFetch: officialFetch,
+    });
+    assert.equal(r.officialLiveCount, 0, "لا واحد من نشرة أخبار / إعادة مسجلة / بث مجدول / قناة غير رسمية / استوديو يُنشر!");
+    assert.equal(tgMessages.length, 0, "صفر رسائل أُرسلت لتيليجرام لهذه المواد المرفوضة!");
+  } finally {
+    globalThis.fetch = origFetch;
+    process.env.TELEGRAM_BOT_TOKEN = origToken;
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+await test("البث الرسمي المباشر: ينشر رابط المباراة الرسمي فعلياً عبر runAutopost مع تعطيل المعاينة ولا يكرره ويحترم dryRun وحد المنشورات", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ol-publish-"));
+  const stFile = path.join(tmp, "state.json");
+  const origFetch = globalThis.fetch;
+  const origToken = process.env.TELEGRAM_BOT_TOKEN;
+  process.env.TELEGRAM_BOT_TOKEN = "fake-token-ol-send";
+  const tgSends = [];
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes("api.telegram.org")) {
+      tgSends.push(init && init.body ? JSON.parse(init.body) : {});
+      return { ok: true, status: 200, json: async () => ({ ok: true, result: { message_id: 4242 + tgSends.length } }) };
+    }
+    throw new Error("Forbidden fetch from tests: " + u);
+  };
+
+  const srcTv1 = OFFICIAL_LIVE_SOURCES.find((s) => s.key === "eptv-tv1");
+  const srcFifa = OFFICIAL_LIVE_SOURCES.find((s) => s.key === "fifa");
+  // استخدام قناتين فقط للاختبار: TV1 و FIFA، وكلتاهما تبثان الآن
+  const onlySources = [srcTv1, srcFifa];
+  const id1 = "MCAAbCD1234".slice(0, 11); // 11 حرفاً
+  const id2 = "FIFAxYZ9876".slice(0, 11); // 11 حرفاً
+
+  const routes = [
+    // روابط TV1 فيها مرشح البث الحي إضافة إلى فيديو قديم بنفس طابور يجب تجاهله
+    [`channel/${srcTv1.channelIds[0]}/live`, channelCardsHtml([
+      { videoRenderer: { videoId: id1, title: { simpleText: "مباشر | شباب بلوزداد ضد شبيبة القبائل" }, badges: [{ metadataBadgeRenderer: { icon: { iconType: "LIVE" }, style: "BADGE_STYLE_TYPE_LIVE_NOW", label: "مباشر" } }] } },
+    ])],
+    [`channel/${srcTv1.channelIds[0]}/streams`, channelCardsHtml([])],
+    [`channel/${srcFifa.channelIds[0]}/live`, channelCardsHtml([
+      { videoId: id2, title: { simpleText: "LIVE: Test National Team vs Rivals" } },
+    ])],
+    [`channel/${srcFifa.channelIds[0]}/streams`, channelCardsHtml([])],
+    [`search_query=${encodeURIComponent(id1)}`, searchLiveHtml([liveVideoRenderer(id1, srcTv1.channelIds[0], "EPTV TV1 - القناة الأولى التلفزيون الجزائري", "بث مباشر: شباب بلوزداد ضد شبيبة القبائل — الجولة 13")])],
+    [`search_query=${encodeURIComponent(id2)}`, searchLiveHtml([liveVideoRenderer(id2, srcFifa.channelIds[0], "FIFA", "LIVE: National Team vs Rivals — Football Match")])],
+  ];
+  const officialFetch = mockFetchFromRoutes(routes);
+
+  try {
+    const common = {
+      mode: "auto", maxNews: 1, rssItems: [], nowMs: NOW + 10000, stateFile: stFile,
+      skipMatchCoverage: true, skipVideos: true, enableOfficialLive: true, officialLiveSources: onlySources, officialLiveFetch: officialFetch,
+    };
+
+    // جولة أولى (فعلية لكن عبر telegramApi المسجَّل فوقيّاً) -> منشور واحد فقط رغم وجود بثين حيين على قناتين مختلفتين!
+    const r1 = await runAutopost({ ...common });
+    assert.equal(r1.officialLiveCount, 1, "ينشر منشور بث رسمي واحداً في الجولة الأولى حسب الأولوية");
+    assert.equal(tgSends.length, 1, "أُرسلت رسالة واحدة فقط لتيليجرام");
+    assert.ok(tgSends[0].text.includes(`https://www.youtube.com/watch?v=${id1}`), "الرسالة تحمل رابط المباراة المباشر على يوتيوب الرسمي");
+    assert.ok(tgSends[0].text.includes("شباب بلوزداد") && tgSends[0].text.includes("شبيبة القبائل"), "يذكر عنوان المباراة الفعلي الحقيقي فقط");
+    assert.ok(tgSends[0].text.includes("القناة الأولى الجزائرية"), "يذكر اسم القناة الرسمية الناقلة بوضوح");
+    assert.equal(tgSends[0].link_preview_options?.is_disabled, true, "معاينة الرابط معطّلة (disablePreview) فلا يُرسل فيديو مضمّن");
+
+    const stAfter1 = JSON.parse(fs.readFileSync(stFile, "utf8"));
+    assert.ok(stAfter1.officialLive[`yt:${id1}`], "حُفظ معرّف البث المنشور في الذاكرة بعد نجاح الإرسال");
+
+    // جولة ثانية بنفس stateFile: البث id1 المنشور لا يُعاد أبداً (وقد يُنشر البث الآخر المختلف id2 لأول مرة حسب الأولوية)
+    const r2 = await runAutopost({ ...common, nowMs: NOW + 610000 });
+    const newTexts = tgSends.slice(1).map((m) => String(m.text || ""));
+    assert.ok(!newTexts.some((t) => t.includes(`watch?v=${id1}`)), "البث الذي نُشر في الجولة الأولى لا يتكرر أبداً!");
+    assert.ok(r2.officialLiveCount <= 1);
+
+    // جولة ثالثة: جميع البثوث التي أُرسلت من قبل (الأول ثم الثاني) محفوظة في الذاكرة فلا يُعاد أي منها نهائياً
+    const countBeforeR3 = tgSends.length;
+    const r3 = await runAutopost({ ...common, nowMs: NOW + 1220000 });
+    assert.equal(r3.officialLiveCount, 0, "الجولة الثالثة لا تنشر أي بث أُرسل مسبقاً");
+    assert.equal(tgSends.length, countBeforeR3, "صفر رسائل بث مكررة في القناة!");
+
+    // اختبار dryRun عبر runOfficialLiveCoverage مباشرة مع حفظ لقطات الذاكرة: يُحسب للمعاينة ولا يعدّل state نهائياً
+    const dryState = defaultState();
+    const snap = JSON.stringify(dryState);
+    let dryPublishCalled = 0;
+    const rd = await runOfficialLiveCoverage(
+      { state: dryState, nowMs: NOW + 20000, chatId: "@SportNews2300", dryRun: true, persist: () => {} },
+      {
+        sources: onlySources,
+        fetchImpl: officialFetch,
+        publishFn: async (post, opts) => { dryPublishCalled++; return { ok: true, messagesSent: 0, method: "dry-run" }; },
+      }
+    );
+    assert.ok(rd.count >= 1, "في dryRun تُعرف المباريات الحية للمعاينة");
+    assert.equal(JSON.stringify(dryState), snap, "dryRun لم يعدّل state إطلاقاً");
+  } finally {
+    globalThis.fetch = origFetch;
+    process.env.TELEGRAM_BOT_TOKEN = origToken;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+await test("البث الرسمي المباشر: فشل الشبكة لا يوقف البوت، ويبقى عدم تكرار البث محفوظاً في mergeStates وpruneState، واختبارات RSS لا تستدعي خدمة البث", async () => {
+  // 1) فشل الشبكة لا يرمي استثناء ولا ينشر شيئاً
+  const rFail = await runOfficialLiveCoverage(
+    { state: defaultState(), nowMs: NOW, chatId: "@SportNews2300", dryRun: false, persist: () => {} },
+    {
+      sources: OFFICIAL_LIVE_SOURCES.slice(0, 2),
+      fetchImpl: async () => { throw new Error("Network disconnected"); },
+      publishFn: async () => { throw new Error("لا يجوز الإرسال عند غياب البث!"); },
+    }
+  );
+  assert.equal(rFail.ok, true);
+  assert.equal(rFail.count, 0);
+
+  // 2) mergeStates يحتفظ بالمفتاحين وpruneState يحتفظ بالحديث ويحذف القديم من officialLiveChecks و30 يوماً من officialLive
+  const a = defaultState();
+  a.officialLive["yt:Live1111111"] = NOW - 10 * 60 * 1000;
+  a.officialLive["yt:Old11111111"] = NOW - 31 * 24 * 3600 * 1000;
+  a.officialLiveChecks["yt:Chk11111111"] = NOW - 1000;
+  const b = defaultState();
+  b.officialLive["yt:Live1111111"] = NOW - 5 * 60 * 1000;
+  const merged = mergeStates(a, b);
+  assert.ok(merged.officialLive["yt:Live1111111"] >= NOW - 5 * 60 * 1000, "mergeStates يدمج officialLive بأحدث وقت");
+  pruneState(merged, NOW);
+  assert.ok(merged.officialLive["yt:Live1111111"], "البث الحديث باقٍ في ذاكرة عدم التكرار");
+  assert.ok(!merged.officialLive["yt:Old11111111"], "ما تجاوز 30 يوماً يُنقّى نظيفاً");
+
+  // 3) تمرير rssItems كمصفوفة في runAutopost بلا enableOfficialLive لا يُشغّل أي طلب لصفحات يوتيوب نهائياً
+  let ytCalls = 0;
+  const rr = await runAutopost({
+    mode: "news", maxNews: 1, rssItems: [], nowMs: NOW, stateFile: path.join(os.tmpdir(), "rss-only-ol-" + Date.now() + ".json"),
+    enableMatches: false, skipVideos: true,
+    officialLiveFetch: async () => { ytCalls++; throw new Error("should not be called"); },
+  });
+  assert.equal(ytCalls, 0, "عند وجود rssItems مصفوفة وبدون تفعيل الخدمة صفر استدعاءات ليوتيوب!");
 });
 
 fs.rmSync(tmpRoot, { recursive: true, force: true });
