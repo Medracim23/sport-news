@@ -84,7 +84,8 @@ async function main() {
   const summaryChunks = [];
   for (let i = 0; i < lines.length; i += 5) summaryChunks.push(lines.slice(i, i + 5).join("\n"));
   for (let i = 0; i < Math.min(summaryChunks.length, 4); i++) {
-    console.log(`::notice title=فهرس آخر رسائل قناة @SportNews2300 الحقيقية (${i + 1})::${summaryChunks[i]}`);
+    const cleanMsg = summaryChunks[i].replace(/\r?\n/g, "  ||  ");
+    console.log(`::notice title=فهرس آخر رسائل قناة @SportNews2300 الحقيقية (${i + 1})::${cleanMsg}`);
   }
 
   // اختر آخر منشورين نصيين طويلين (منشورات الأخبار ذات المتن الكامل أو رسائل المتن التابعة) لنقرأ متنها الفعلي
@@ -96,10 +97,9 @@ async function main() {
       if (!seg) continue;
       noticeIdx++;
       if (noticeIdx > 4) break;
-      console.log(
-        `::notice title=النص الحقيقي للرسالة #${bp.id} في القناة (جزء ${c + 1})::` +
-          `[رقم الرسالة: ${bp.id}، الطول الكلي: ${bp.text.length} حرفاً، تفاصيل:${bp.hasTafasil}، روابط خارجية:${bp.externalLinks}]\n${seg}`
-      );
+      const msg = (`[رقم الرسالة: ${bp.id}، الطول الكلي: ${bp.text.length} حرفاً، تفاصيل:${bp.hasTafasil}، المصدر:${bp.hasMasdar}، روابط خارجية:${bp.externalLinks}] ${seg}`)
+        .replace(/\r?\n/g, " / ");
+      console.log(`::notice title=النص الحقيقي للرسالة #${bp.id} في القناة (جزء ${c + 1})::${msg}`);
     }
   }
 

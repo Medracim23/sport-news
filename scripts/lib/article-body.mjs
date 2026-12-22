@@ -70,6 +70,10 @@ const POLITICS_LEAK_RE =
 const PROMO_OR_JUNK_RE =
   /اقرأ أيضا|اقرأ أيضاً|شاهد أيضا|شاهد أيضاً|مقالات ذات صلة|ناقش الموضوعات|اضغط هنا للتسجيل|اشترك في نشرتنا|تابعنا على|انضم إلى قناتنا|تتبع أحدث أخبار|The post[\s\S]*appeared first on/i;
 
+// ذيل كووورة أسفل المقال يحتوي بطاقة تعريفية بالكاتب (سيرته الشخصية وموقع كووورة) تليها روابط مقالاته السابقة — هذا ليس متن الخبر.
+const AUTHOR_BIO_TAIL_RE =
+  /على موقع كووورة|صحفي متخصص في الكرة|بدأت رحلتي في عالم|نشرت خلال عملي في كووورة|تشكيلتي المفضلة عبر التاريخ|كتيبة كووورة|من بوابة جريدة التحرير/i;
+
 function stripScriptsAndStyles(html) {
   return String(html || "")
     .replace(/<!--[\s\S]*?-->/g, " ")
@@ -131,7 +135,7 @@ function isCleanParagraph(p, minLen = 35, opts = {}) {
   if (!opts.allowShort && t.length < minLen) return false;
   if (opts.allowShort && t.length < 12) return false;
   if (POLITICS_LEAK_RE.test(t) || POLITICS_LEAK_RE.test(p.rawPlain || "")) return false;
-  if (PROMO_OR_JUNK_RE.test(t)) return false;
+  if (PROMO_OR_JUNK_RE.test(t) || AUTHOR_BIO_TAIL_RE.test(t)) return false;
   if (/https?:\/\/|t\.co\/|bit\.ly\/|whatsapp\.com/i.test(p.rawPlain || "")) return false;
   // أسطر تُنسب لمصادر أو خدمات الإشارات
   if (/^\s*(?:المصدر|المصادر|source)\s*[:：\-]?\s*/i.test(t)) return false;
@@ -306,7 +310,10 @@ export function extractArticleParagraphs(html, item = {}) {
 
   if (host.includes("kooora.com") || host.includes("footballco.com") || /كووورة/.test(item.sourceName || "")) {
     const scope = outerArticleScope(cleanHtml);
-    const paras = collectParagraphTags(scope).filter((p) => !p.isLinkHeavy);
+    const allParas = collectParagraphTags(scope).filter((p) => !p.isLinkHeavy);
+    // نقطع المجموع عند أول سطر من بطاقة الكاتب التعريفية أسفل المقال حتى لا تتسلّل سيرته ولا روابط مقالاته اللاحقة
+    const bioIdx = allParas.findIndex((p) => AUTHOR_BIO_TAIL_RE.test(p.text));
+    const paras = bioIdx >= 0 ? allParas.slice(0, bioIdx) : allParas;
     const clean = dedupAndClean(paras, { minLen: 35, title: item.title });
     return clean.length >= 2 ? clean : longestParagraphBlockFallback(cleanHtml, item);
   }
