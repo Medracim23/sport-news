@@ -1,23 +1,25 @@
 #!/usr/bin/env node
 /**
- * النشر التلقائي الدائم الذكي لقناة «Sport News» (@SportNews2300)
- * يعمل مجاناً عبر GitHub Actions في أوقات ثابتة (بتوقيت الجزائر):
- *   • صباحاً (~09:00): أخبار الكرة الجزائرية والأفريقية والعالمية المختارة من مصادر حقيقية بالعربية.
- *   • عصراً (~17:00): تطوير المهارات وملاعب الجول واللياقة والتكتيك (نصائح أصلية دائمة الصلاحية).
- *   • مساءً (~21:00): مقال مميز من موقع «المدرج» (almudraj.pages.dev) لتوجيه زوار حقيقيين للموقع.
+ * النشر التلقائي الدائم لقناة «Sport News» (@SportNews2300) — قناة أخبار ونتائج كرة القدم العالمية بلا توقف!
+ * يعمل مجاناً عبر GitHub Actions ويراقب المصادر على مدار الساعة (كل 20 دقيقة في الجدولة، 24 ساعة طيلة السنة):
+ *   • أخبار الكرة العالمية (أوروبا، أبطال أوروبا، مبابي، هالاند، صلاح، ريال مدريد، برشلونة...).
+ *   • نتائج المباريات العالمية والعربية والأفريقية فور ورودها في المصادر بالعربية.
+ *   • سوق الانتقالات (الميركاتو) والصفقات والعقود الرسمية أولاً بأول.
+ *   • مع نبضات من الكرة الجزائرية والأفريقية الحقيقية بنسبة متوازنة بلا طغيان محلي.
  *
  * ضمانات الجودة:
- * - يرسل منشوراً واحداً فقط في كل دورة (بحد أقصى 3 منشورات مجدولة في اليوم — بلا إغراق ولا تزعج للمشتركين).
- * - لا ينشر السياسة أو الحوادث أو كرة اليد أو الملاكمة، ولا يقبل عناوين غير عربية.
- * - يتذكر الروابط والعناوين التي أُرسلت فلا يكرر نفس الخبر حتى لو نشرته جريدتان مختلفتان.
- * - لا يعيد نشر معاينات المباريات القديمة بعد انقضاء يوم مباراتها (مثل «مباراة اليوم» لتاريخ فائت).
- * - لا يستدعي مواقع إضافية إلا عند الحاجة، ويخزّن ذاكرته في ملف JSON يحفظه GitHub بمعزل عن main.
+ * - لا سقف يومياً يوقف الأخبار: كل دورة تنشر ما تراكم من أخبار جديدة حقيقية (حتى عدة منشورات في الجولة مع فاصل زمني قصير).
+ * - لا يخترع مباراة ولا نتيجة ولا ساعة، ولا يملأ القناة بقوالب فارغة: إن لم يوجد خبر جديد ينتظر الدورة القادمة بهدوء.
+ * - لا ينشر السياسة أو «مخطط أمني» أو الوفيات والحوادث أو كرة اليد أو الملاكمة، ولا يقبل عناوين غير عربية.
+ * - يتذكر الروابط والعناوين التي أُرسلت فلا يكرر نفس الخبر حتى لو نشرته أكثر من صحيفة.
+ * - تظل النصائح (mode=tip) ومقالات الموقع (mode=article) متاحة يدوياً فقط، ولا تنافس الأخبار في الجدولة المستمرة.
  *
  * الاستخدام:
- *   node scripts/telegram-autopost.mjs                       # يختار تلقائياً حسب ساعة الجزائر
- *   node scripts/telegram-autopost.mjs --mode=news           # خبر رياضي من المصادر الآن
- *   node scripts/telegram-autopost.mjs --mode=tip            # نصيحة تطوير مهارات الآن
- *   node scripts/telegram-autopost.mjs --mode=article        # مقال من موقع المدرج الآن
+ *   node scripts/telegram-autopost.mjs                       # يشغّل نهر الأخبار الآن (وضع auto)
+ *   node scripts/telegram-autopost.mjs --mode=news           # ينشر دفعة أخبار كرة قدم جديدة الآن
+ *   node scripts/telegram-autopost.mjs --mode=news --max-news=5 # ينشر حتى 5 أخبار جديدة في الجولة
+ *   node scripts/telegram-autopost.mjs --mode=tip            # نصيحة تطوير مهارات يدوية
+ *   node scripts/telegram-autopost.mjs --mode=article        # مقال من موقع المدرج يدوياً
  *   node scripts/telegram-autopost.mjs --article=my-slug     # إرسال مقال محدد فوراً
  *   node scripts/telegram-autopost.mjs --dry-run             # معاينة دون إرسال ودون تغيير الذاكرة
  */
@@ -28,6 +30,7 @@ import { pathToFileURL } from "node:url";
 import {
   DEFAULT_CHAT_ID,
   DEFAULT_SITE_URL,
+  HARD_FOOTBALL_RE,
   classifyFootballItem,
   composeArticlePost,
   composeNewsPost,
@@ -40,16 +43,24 @@ import {
 
 /* ───────────── الإعدادات العامة القابلة للتعديل بسهولة ───────────── */
 
+// مصادر كرة قدم عربية متخصصة ومجرّبة حياً (كووورة، سكاي نيوز رياضة، RT الرياضة، فرانس24) + مصدران جزائريان مفلتران بصرامة للكرة فقط.
+// ملاحظة للاختبارات المحلية: RSS_FIXTURE_DIR يقرأ الملفات feed-1.xml .. feed-N.xml بنفس ترتيب هذا المصفوفة.
 export const RSS_SOURCES = [
-  { url: "https://www.france24.com/ar/sport/rss", source: "فرانس24" },
-  { url: "https://www.ennaharonline.com/feed/", source: "النهار أونلاين" },
-  { url: "https://www.echoroukonline.com/feed/", source: "الشروق أونلاين" },
+  { url: "https://feeds.footballco.com/kooora/feed/6p5bsxot7te8yick", source: "كووورة", kind: "football" },
+  { url: "https://www.skynewsarabia.com/web/rss/sport.xml", source: "سكاي نيوز عربية", kind: "football" },
+  { url: "https://arabic.rt.com/rss/sport/", source: "RT الرياضة", kind: "football" },
+  { url: "https://www.france24.com/ar/sport/rss", source: "فرانس24", kind: "football" },
+  { url: "https://www.ennaharonline.com/feed/", source: "النهار أونلاين", kind: "general" },
+  { url: "https://www.echoroukonline.com/feed/", source: "الشروق أونلاين", kind: "general" },
 ];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-export const NEWS_MAX_AGE_HOURS = 42; // نافذة الأخبار الحديثة (لا نشر لأخبار قديمة!)
-export const NEWS_MEMORY_DAYS = 45; // مدة تذكر الأخبار لمنع إعادة نشرها (بالأيام)
-const MAX_TITLES_MEMORY = 700; // سقف لعدد عناوين الذاكرة ليظل ملف الحالة صغيراً وسريعاً
+export const NEWS_MAX_AGE_HOURS = 12; // أخبار الساعات الأخيرة فقط (لا نشر لأخبار أمس القديمة وكأنها عاجلة!)
+export const NEWS_MEMORY_DAYS = 14; // تذكر الروابط المنشورة 14 يوماً يكفي جداً لمنع أي تكرار في قناة أخبار
+const MAX_TITLES_MEMORY = 2500; // ذاكرة عناوين واسعة تكفي لشهور من الأخبار اليومية دون تكرار
+export const DEFAULT_AUTO_NEWS_PER_RUN = 5; // حتى 5 أخبار جديدة في كل جولة مجدولة كل 20 دقيقة (حسب المتوفر فعلياً)
+export const DEFAULT_MANUAL_NEWS_PER_RUN = 3; // حتى 3 أخبار جديدة عند تشغيل mode=news يدوياً ما لم يُحدد العدد
+export const NEWS_POST_GAP_MS = 30 * 1000; // فاصل 30 ثانية بين منشور وآخر داخل الدفعة الواحدة حتى يظهر كل خبر بوضوح
 export const EVERGREEN_COOLDOWN_DAYS = 21; // المقالات الدائمة تُعاد مشاركتها كل 21 يوماً فقط على الأكثر
 export const RECENT_ARTICLE_WINDOW_MS = 40 * 60 * 60 * 1000; // المقالات الإخبارية ومواعيد المباريات تُشارك فقط خلال 40 ساعة من نشرها على الموقع
 
@@ -154,8 +165,7 @@ export async function fetchAllRssItems(sources = RSS_SOURCES, options = {}) {
 
         const parsed = parseRssFeed(xml, src.source);
         for (const item of parsed) {
-          if (!item.sourceName || item.sourceName === "المصدر الرياضي") item.sourceName = src.source;
-          results.push({ ...item, feedUrl: src.url });
+          results.push({ ...item, sourceName: src.source, feedUrl: src.url, sourceKind: src.kind || "football" });
         }
         console.log(`تمت قراءة ${parsed.length} خبراً من «${src.source}».`);
       } catch (err) {
@@ -167,40 +177,53 @@ export async function fetchAllRssItems(sources = RSS_SOURCES, options = {}) {
   return results;
 }
 
+// في الصحف العامة (النهار والشروق) نشترط كلمة كروية صريحة في العنوان نفسه حتى لا تتسرب أخبار بلدية أو تبرعات أو مواضيع عامة
+const GENERAL_SOURCE_DOMAINS_RE = /ennaharonline\.com|echoroukonline\.com/i;
+const EXPLICIT_NON_FOOTBALL_TITLE_RE = /الفورمولا|سباق السيارات|التنس|مضرب|كرة اليد|كرة السلة|الملاكمة|كرة الطائرة|السباحة/;
+
 export function getEligibleNews(rawItems, state, nowMs) {
-  const seenCandidates = [];
-  const scored = [];
+  const eligible = [];
 
   for (const item of rawItems) {
-    if (!Number.isFinite(item.timestamp)) continue; // لا ننشر خبراً بلا تاريخ ميلاد واضح
+    if (!Number.isFinite(item.timestamp)) continue; // لا ننشر خبراً بلا تاريخ نشر واضح
 
     const ageMs = nowMs - item.timestamp;
-    // نرفض الأخبار الأقدم من نافذة الأخبار أو ذات التواريخ الغريبة في المستقبل
+    // أخبار طازجة فقط (آخر 12 ساعة) ولا تواريخ مستقبلية مشوشة (مسموح تفاوت ساعات قليل لفرق التوقيت)
     if (ageMs > NEWS_MAX_AGE_HOURS * 60 * 60 * 1000 || ageMs < -3 * 60 * 60 * 1000) continue;
 
-    if (state.sentNews[item.canonicalLink]) continue;
+    if (state.sentNews[item.canonicalLink] || state.sentNews[item.link]) continue;
+
+    if (GENERAL_SOURCE_DOMAINS_RE.test(`${item.feedUrl || ""} ${item.link || ""}`)) {
+      if (!HARD_FOOTBALL_RE.test(item.title)) continue; // الصحف العامة لا يُقبل منها إلا عنوان فيه دليل كروي صريح (ليس مجرد إشارة في الملخص)
+    }
+    if (EXPLICIT_NON_FOOTBALL_TITLE_RE.test(item.title) && !/كرة قدم|كرة القدم/.test(item.title)) continue;
 
     const cls = classifyFootballItem(item);
     if (!cls.ok) continue;
 
-    // تجنّب نفس الخبر الذي أُرسل من قبل بصياغة أخرى من نفس الصحيفة أو غيرها
+    // تجنّب نفس الخبر الذي أُرسل من قبل بصياغة أخرى
     if (state.sentNewsTitles.some((entry) => titlesSimilar(entry.title, item.title))) continue;
-    if (seenCandidates.some((c) => titlesSimilar(c.title, item.title))) continue;
 
-    seenCandidates.push(item);
-    scored.push({
+    eligible.push({
       ...item,
       bucket: cls.bucket,
+      scope: cls.scope,
       priority: cls.score,
     });
   }
 
-  scored.sort((a, b) => {
+  // نرتّب أولاً بحسب أهمية الخبر ثم حداثته، ومن ثم نستبعد المكرر — حتى يفوز دائماً التلخيص الأفضل بغض النظر عن ترتيب وصول التغذية
+  eligible.sort((a, b) => {
     if (b.priority !== a.priority) return b.priority - a.priority;
-    return b.timestamp - a.timestamp; // الأحدث أولاً عند التساوي
+    return b.timestamp - a.timestamp;
   });
 
-  return scored;
+  const kept = [];
+  for (const item of eligible) {
+    if (kept.some((c) => titlesSimilar(c.title, item.title))) continue;
+    kept.push(item);
+  }
+  return kept;
 }
 
 /* ───────────── اختيار نصيحة تطوير المهارات ───────────── */
@@ -266,11 +289,9 @@ export function getAlgiersHour(nowMs) {
   }
 }
 
-export function preferredOrderForHour(hour) {
-  // بتوقيت الجزائر: 9 صباحاً أخبار • 17 عصراً تطوير مهارات • 21 مساءً مقالات الموقع
-  if (hour >= 5 && hour < 13) return ["news", "article", "tip"];
-  if (hour >= 13 && hour < 20) return ["tip", "news", "article"];
-  return ["article", "news", "tip"];
+export function preferredOrderForHour() {
+  // في كل ساعات اليوم وليلاً ونهاراً الأولوية والعمل الدائم هو نشر أخبار ونتائج الكرة (بلا مهام بديلة تسرق موعد الأخبار)
+  return ["news"];
 }
 
 export function resolveSlugInput(input) {
@@ -288,27 +309,78 @@ async function attemptType(type, ctx) {
 
   if (type === "news") {
     const rawItems = ctx.rssItems ?? (await fetchAllRssItems());
-    const candidates = getEligibleNews(rawItems, state, nowMs);
-    if (candidates.length === 0) {
-      console.log("لا توجد أخبار كرة قدم جديدة غير منشورة حالياً ضمن آخر 42 ساعة (قد تكون كلها منشورة سابقاً).");
+    const maxCount = Math.max(1, Math.min(15, Number(ctx.maxNews) || DEFAULT_MANUAL_NEWS_PER_RUN));
+    const gapMs = dryRun ? 0 : (ctx.newsGapMs ?? NEWS_POST_GAP_MS);
+    const failedLinks = new Set();
+    const published = [];
+
+    for (let i = 0; i < maxCount; i++) {
+      const candidates = getEligibleNews(rawItems, state, nowMs).filter((c) => !failedLinks.has(c.canonicalLink));
+      if (candidates.length === 0) break;
+
+      if (i > 0 && published.length > 0 && gapMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, gapMs));
+      }
+
+      const chosen = candidates[0];
+      const post = composeNewsPost(chosen);
+      console.log(`المرشح للنشر (${i + 1}/${maxCount} — أولوية ${chosen.priority} — ${chosen.bucket} — ${chosen.sourceName}): ${chosen.title}`);
+      const res = await publishPost(post, { chatId, dryRun });
+      if (!res.ok) {
+        failedLinks.add(chosen.canonicalLink);
+        console.error(`تعذّر إرسال خبر «${chosen.title}»: ${res.description}`);
+        if (/chat not found|Forbidden|bot was blocked|401|Unauthorized/i.test(res.description || "")) {
+          return {
+            ok: false,
+            type: "news",
+            error: res.description,
+            items: published,
+            count: published.length,
+            title: published[0]?.title || "",
+            previewText: published[0]?.previewText || "",
+          };
+        }
+        continue;
+      }
+
+      console.log(
+        dryRun
+          ? `معاينة (لم يُرسل فعلياً): ${chosen.title}`
+          : `تم النشر بنجاح (${res.method} #${res.messageId || ""}): ${chosen.title}`
+      );
+      published.push({
+        title: chosen.title,
+        bucket: chosen.bucket,
+        sourceName: chosen.sourceName,
+        link: chosen.link,
+        messageId: res.messageId || null,
+        method: res.method,
+        previewText: post.text,
+        imageUrl: post.imageUrl || "",
+      });
+
+      if (!dryRun) {
+        state.sentNews[chosen.canonicalLink] = nowMs;
+        state.sentNewsTitles.push({ title: chosen.title, ts: nowMs });
+        state.lastRunAt = new Date(nowMs).toISOString();
+        persist();
+      }
+    }
+
+    if (published.length === 0) {
+      console.log(`لا توجد أخبار كرة قدم جديدة غير منشورة الآن ضمن آخر ${NEWS_MAX_AGE_HOURS} ساعة — البوت سيبحث مجدداً في الجولة القادمة.`);
       return null;
     }
-    const chosen = candidates[0];
-    const post = composeNewsPost(chosen);
-    console.log(`المرشح للنشر (أخبار — أولوية ${chosen.priority} — ${chosen.bucket}): ${chosen.title}`);
-    const res = await publishPost(post, { chatId, dryRun });
-    if (!res.ok) {
-      console.error(`تعذّر إرسال خبر «${chosen.title}»: ${res.description}`);
-      return { ok: false, error: res.description };
-    }
-    console.log(dryRun ? `معاينة (لم يُرسل فعلياً): ${post.caption}` : `تم النشر بنجاح (${res.method} #${res.messageId || ""}): ${chosen.title}`);
-    if (!dryRun) {
-      state.sentNews[chosen.canonicalLink] = nowMs;
-      state.sentNewsTitles.push({ title: chosen.title, ts: nowMs });
-      state.lastRunAt = new Date(nowMs).toISOString();
-      persist();
-    }
-    return { ok: true, type: "news", title: chosen.title, previewText: post.text, imageUrl: post.imageUrl || "" };
+
+    return {
+      ok: true,
+      type: "news",
+      count: published.length,
+      items: published,
+      title: published[0].title,
+      previewText: published[0].previewText,
+      imageUrl: published[0].imageUrl || "",
+    };
   }
 
   if (type === "tip") {
@@ -388,17 +460,18 @@ export async function runAutopost(options = {}) {
   };
 
   const forceSlug = resolveSlugInput(options.articleSlug || "");
+  const mode = (options.mode || "auto").trim();
+  const maxNewsRaw = Number(options.maxNews ?? (mode === "auto" ? DEFAULT_AUTO_NEWS_PER_RUN : DEFAULT_MANUAL_NEWS_PER_RUN));
+  const maxNews = Number.isFinite(maxNewsRaw) ? Math.max(1, Math.min(15, maxNewsRaw)) : DEFAULT_MANUAL_NEWS_PER_RUN;
   let order = [];
   if (forceSlug) {
     order = ["article"];
+  } else if (mode === "tip" || mode === "article") {
+    // الوضع اليدوي الصريح ينفذ ما طُلب منه فقط
+    order = [mode];
   } else {
-    const mode = (options.mode || "auto").trim();
-    if (mode === "news" || mode === "tip" || mode === "article") {
-      const others = ["news", "tip", "article"].filter((m) => m !== mode);
-      order = [mode, ...others];
-    } else {
-      order = preferredOrderForHour(getAlgiersHour(nowMs));
-    }
+    // auto وnews: أخبار ونتائج كرة القدم فقط ودائماً، ولا تحويل إلى نصائح أو مقالات!
+    order = ["news"];
   }
 
   // تجهيز تغذيات الأخبار مرة واحدة فقط عند الحاجة الفعلية
@@ -411,6 +484,8 @@ export async function runAutopost(options = {}) {
     dryRun,
     persist,
     forceSlug,
+    maxNews,
+    newsGapMs: options.newsGapMs,
     tips: options.tips ?? loadTips(),
     articles: options.articles ?? loadSiteArticles(),
     get rssItems() {
@@ -423,21 +498,7 @@ export async function runAutopost(options = {}) {
       rssItemsCache = await fetchAllRssItems();
     }
     const res = await attemptType(type, ctx);
-    if (res?.ok) {
-      // إبقاء مقالاً محدداً بطلبه فقط دون أي محاولة إضافية
-      return res;
-    }
-    if (res && !res.ok && (forceSlug || order.length === 1)) {
-      return res;
-    }
-    // إذا فشل إرسال خبر بسبب رفض تيليجرام (مثل خطأ في البوت)، نجرب النوع التالي فقط في حال كانت المشكلة في محتوى المنشور
-    if (res && !res.ok) {
-      if (/chat not found|Forbidden|bot was blocked|401|Unauthorized/i.test(res.error || "")) {
-        console.error("خطأ صلاحيات البوت نفسه — سنوقف المحاولة الآن حتى تُصلح صلاحية المشرف للبوت.");
-        return res;
-      }
-      console.log(`سننتقل لمصدر محتوى آخر بدل إزعاج القناة بمشكلة تقنية واحدة...`);
-    }
+    if (res) return res;
   }
 
   console.log("لم يُنشر شيء هذه الدورة لعدم توفر محتوى جديد مؤهل — القناة بقيت مرتبة وبلا تكرار.");
@@ -453,6 +514,8 @@ function parseCliArgs(argv) {
     else if (arg === "--mode") out.mode = argv[++i] || "auto";
     else if (arg.startsWith("--article=")) out.articleSlug = arg.slice(10);
     else if (arg === "--article") out.articleSlug = argv[++i] || "";
+    else if (arg.startsWith("--max-news=")) out.maxNews = Number(arg.slice(11)) || undefined;
+    else if (arg === "--max-news") out.maxNews = Number(argv[++i]) || undefined;
   }
   return out;
 }
@@ -460,39 +523,50 @@ function parseCliArgs(argv) {
 const invokedDirectly =
   process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 
-const SUMMARY_TYPE_NAMES = { news: "أخبار كرة قدم حية", tip: "تطوير مهارات اللاعب", article: "مقال من موقع المدرج" };
+const SUMMARY_TYPE_NAMES = {
+  news: "أخبار ونتائج الكرة العالمية",
+  tip: "تطوير مهارات اللاعب",
+  article: "مقال من موقع المدرج",
+};
 
 function reportRunToGithub(res, dryRun) {
   const isDry = dryRun || (res && res.dryRun);
+  const items = Array.isArray(res?.items) && res.items.length ? res.items : (res && res.type && res.type !== "none" && res.title ? [res] : []);
+
   if (process.env.GITHUB_STEP_SUMMARY && res) {
     const lines = [];
     if (!res.ok) {
       lines.push(`## ⚠️ تعذّر نشر المنشور`);
       lines.push("");
-      lines.push("السبب باختصار: تأكد أنك أضفت البوت كمشرف في القناة مع صلاحية «نشر الرسائل»، وأنك وضعت الرمز الصحيح في سر GitHub باسم `TELEGRAM_BOT_TOKEN`.");
-    } else if (res.type === "none") {
-      lines.push(`## ℹ️ القناة بقيت هادئة هذه الدورة (لا يوجد محتوى جديد غير منشور سابقاً)`);
+      lines.push("السبب باختصار: تأكد أن البوت مشرف في القناة مع صلاحية «نشر الرسائل». لم يُخترع أي خبر ولم يُضع أي محتوى عشوائي.");
+    } else if (res.type === "none" || items.length === 0) {
+      lines.push(`## ℹ️ لا توجد أخبار كرة قدم جديدة غير منشورة في هذه الجولة — البوت يواصل المراقبة تلقائياً في الجولة القادمة.`);
     } else {
-      lines.push(isDry ? `## 🧪 تجربة آمنة ناجحة — هذا هو المنشور الذي سينزل في قناتك (لم يُرسل بعد الآن)` : `## ✅ تم إرسال المنشور إلى قناة Sport News بنجاح!`);
+      lines.push(
+        isDry
+          ? `## 🧪 تجربة آمنة ناجحة — هذه ${items.length} أخبار ستنزل في قناتك (لم يُرسل أي شيء الآن)`
+          : `## ✅ نزل ${items.length === 1 ? "منشور جديد" : `${items.length} منشورات جديدة`} في قناة Sport News بنجاح!`
+      );
       lines.push("");
-      lines.push(`**نوع المنشور:** ${SUMMARY_TYPE_NAMES[res.type] || res.type}`);
-      lines.push("");
-      if (res.previewText) {
-        const plainPreview = String(res.previewText).replace(/<\/?b>/g, "**");
+      lines.push(`**القسم:** ${SUMMARY_TYPE_NAMES[res.type] || res.type}`);
+      items.forEach((it, idx) => {
+        lines.push("");
         lines.push("---");
         lines.push("");
-        lines.push(plainPreview);
-        lines.push("");
-        lines.push("---");
-      }
+        if (it.sourceName) lines.push(`**${idx + 1}. المصدر:** ${it.sourceName}`);
+        lines.push(String(it.previewText || it.title).replace(/<\/?b>/g, "**"));
+      });
     }
     try {
       fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n", "utf8");
     } catch {}
   }
-  if (res && res.ok && res.type && res.type !== "none" && res.title) {
-    const safeTitle = String(res.title).replace(/[\r\n]+/g, " ").slice(0, 160);
-    const label = SUMMARY_TYPE_NAMES[res.type] || res.type;
+
+  // نُصدر تنبيهاً لكل خبر (حتى 10 لسقف GitHub للإشعارات) حتى يسهل قراءة العناوين من تفاصيل التشغيل
+  const label = SUMMARY_TYPE_NAMES[res?.type] || res?.type || "أخبار";
+  for (const it of items.slice(0, 10)) {
+    if (!it.title) continue;
+    const safeTitle = String(it.title).replace(/[\r\n]+/g, " ").replace(/::/g, ": ").slice(0, 180);
     console.log(`::notice title=${isDry ? "المعاينة جاهزة" : "نُشر في القناة"}::[${label}] ${safeTitle}`);
   }
 }

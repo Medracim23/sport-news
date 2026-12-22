@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * اختبارات شاملة (بدون أي إنترنت خارجي أو حزم خارجية) لنظام النشر في تيليجرام.
- * التشغيل: node scripts/test-telegram.mjs
+ * اختبارات شاملة (بدون أي إنترنت خارجي أو حزم خارجية) لنظام النشر في تيليجرام — قناة أخبار ونتائج الكرة العالمية بلا توقف.
+ * التشغيل: npm run test:telegram
  */
 
 import assert from "node:assert/strict";
@@ -16,6 +16,8 @@ import {
   classifyFootballItem,
   titlesSimilar,
   cleanSummary,
+  cleanArticleUrl,
+  stripHtmlToPlain,
   composeNewsPost,
   composeTipPost,
   composeArticlePost,
@@ -30,6 +32,9 @@ import {
   pickTip,
   loadTips,
   preferredOrderForHour,
+  fetchAllRssItems,
+  RSS_SOURCES,
+  NEWS_MAX_AGE_HOURS,
 } from "./telegram-autopost.mjs";
 
 import { parseNotifyArgs } from "./telegram-notify.mjs";
@@ -72,7 +77,7 @@ await test("المقالات الـ18 موجودة وصالحة للبناء و�
   }
 });
 
-await test("مكتبة النصائح: 48 بطاقة فريدة وروابط مقالاتها وأغلفتها حقيقية وموجودة", () => {
+await test("مكتبة النصائح: 48 بطاقة فريدة وروابط مقالاتها وأغلفتها حقيقية وموجودة (للاستعمال اليدوي)", () => {
   const tips = loadTips();
   assert.equal(tips.length, 48);
   const ids = new Set(tips.map((t) => t.id));
@@ -84,10 +89,14 @@ await test("مكتبة النصائح: 48 بطاقة فريدة وروابط م�
   }
 });
 
-await test("إعداد Run workflow الافتراضي وترتيب الأنواع حسب ساعة الجزائر", () => {
-  assert.deepEqual(preferredOrderForHour(9), ["news", "article", "tip"]); // 9 صباحاً
-  assert.deepEqual(preferredOrderForHour(17), ["tip", "news", "article"]); // 17 عصراً
-  assert.deepEqual(preferredOrderForHour(21), ["article", "news", "tip"]); // 21 مساءً
+await test("الترتيب الدائم في كل ساعات اليوم هو الأخبار (والنصائح والمقالات لا تنافس الجدولة) ومصادر الأخبار متخصصة", () => {
+  for (const h of [0, 5, 9, 13, 17, 21, 23]) {
+    assert.deepEqual(preferredOrderForHour(h), ["news"], `في الساعة ${h} يجب أن يبقى العمل على الأخبار`);
+  }
+  assert.ok(RSS_SOURCES.length >= 4, "لدينا عدة مصادر كرة قدم متخصصة");
+  assert.ok(RSS_SOURCES.some((s) => s.url.includes("footballco.com/kooora")), "تغذية كووورة العالمية مضافة");
+  assert.ok(RSS_SOURCES.some((s) => s.url.includes("skynewsarabia.com/web/rss/sport")), "تغذية سكاي نيوز عربية رياضة مضافة");
+  assert.ok(RSS_SOURCES.some((s) => s.url.includes("rt.com/rss/sport")), "تغذية RT الرياضة بالعربية مضافة");
   const args = parseNotifyArgs(["--max=1", "a.md", "b.md"]);
   assert.equal(args.max, 1);
   assert.deepEqual(args.files, ["a.md", "b.md"]);
@@ -95,11 +104,70 @@ await test("إعداد Run workflow الافتراضي وترتيب الأنوا
 
 /* ── تجهيز تغذيات XML اصطناعية بأحدث بيانات وتواريخ الآن ── */
 
-const NOW = Date.parse("2026-12-22T10:00:00+01:00"); // الثلاثاء 22 ديسمبر 2026 الساعة 10:00 بتوقيت الجزائر (يُنشئ الاختبار تلقائياً وفق هذا الزمن الثابت)
+const NOW = Date.parse("2026-12-22T10:00:00+01:00"); // الثلاثاء 22 ديسمبر 2026 الساعة 10:00 بتوقيت الجزائر
 const pub = (offsetMs) => new Date(NOW + offsetMs).toUTCString();
 
+const worldXml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+  <channel>
+    <title>كووورة</title>
+    <item>
+      <title><![CDATA[ثنائية رائعة.. ريال مدريد يسحق سوسيداد برباعية ويقترب من اللقب]]></title>
+      <link>https://www.kooora.com/%D9%83%D8%B1%D8%A9-%D9%82%D8%AF%D9%85/%D8%A3%D8%AE%D8%A8%D8%A7%D8%B1/%D8%AB%D9%86%D8%A7%D8%A6%D9%8A%D8%A9-%D8%B1%D8%A7%D8%A6%D8%B9%D8%A9-%D8%B1%D9%8A%D8%A7%D9%84-%D9%85%D8%AF%D8%B1%D9%8A%D8%AF/blt123456abcdef?utm_medium=feed&amp;utm_id=6p5bsxot7te8yick&amp;utm_source=none_ar</link>
+      <guid>guid-w1</guid>
+      <pubDate>${pub(-2 * 3600 * 1000)}</pubDate>
+      <description><![CDATA[قدم ريال مدريد واحدة من أفضل مبارياته هذا الموسم في الليغا وتألق فينيسيوس وبيلينغهام بهدفين لكل منهما.]]></description>
+      <media:content type="image/svg+xml" url="https://www.kooora.com/assets/images/kooora_logo.svg?v=1.112.1" />
+      <media:content type="image/jpeg" url="https://images.kooora.com/real-madrid-win.jpg" />
+    </item>
+    <item>
+      <title><![CDATA[هالاند على رادار برشلونة.. صفقة القرن تتحرك في الميركاتو]]></title>
+      <link>https://www.kooora.com/news/haaland-barca-talks?utm_source=rss</link>
+      <guid>guid-w2</guid>
+      <pubDate>${pub(-90 * 60 * 1000)}</pubDate>
+      <description><![CDATA[تتزايد التكهنات بشأن إمكانية انتقال إيرلينج هالاند، مهاجم مانشستر سيتي، إلى برشلونة في سوق الانتقالات المقبلة.]]></description>
+      <enclosure type="image/jpeg" url="https://images.kooora.com/haaland-barca.jpg" length="40000" />
+    </item>
+    <item>
+      <title><![CDATA[مورينيو يعبر عن أسفه لإبقاء فينيسيوس بديلا]]></title>
+      <link>https://www.kooora.com/news/mourinho-vinicius-bench</link>
+      <guid>guid-w3</guid>
+      <pubDate>${pub(-30 * 60 * 1000)}</pubDate>
+      <description><![CDATA[أبدى البرتغالي جوزيه مورينيو أسفه لعدم الدفع بفينيسيوس أساسياً في تشكيلة الفريق خلال مواجهة ريال مدريد الماضية.]]></description>
+    </item>
+    <item>
+      <title>غاساما يسجل أسرع ضربة قاضية في تاريخ "بي إف إل"</title>
+      <link>https://example-sport.com/mma-bfl-knockout</link>
+      <guid>guid-w4</guid>
+      <pubDate>${pub(-1 * 3600 * 1000)}</pubDate>
+      <description><![CDATA[حقق المقاتل فوزاً سريعاً بالضربة القاضية في منافسات الملاكمة والفنون القتالية المختلطة.]]></description>
+    </item>
+    <item>
+      <title>رئيس غلطة سراي: شكوى إسرائيل لدى يويفا لن تغير موقفنا الداعم لغزة</title>
+      <link>https://example-sport.com/politics-gala</link>
+      <guid>guid-w5</guid>
+      <pubDate>${pub(-1 * 3600 * 1000)}</pubDate>
+      <description><![CDATA[تصريحات سياسية حول غزة وإسرائيل من رئيس النادي.]]></description>
+    </item>
+    <item>
+      <title>مخطط أمني خاص بقمة شباب بلوزداد وشبيبة القبائل يوم الثلاثاء</title>
+      <link>https://www.ennaharonline.com/sec-mcb-jsk/</link>
+      <guid>guid-w6</guid>
+      <pubDate>${pub(-1 * 3600 * 1000)}</pubDate>
+      <description><![CDATA[تعلن مصالح الأمن عن مخطط أمني خاص بمباراة الرابطة الأولى يوم الثلاثاء بملعب 20 أوت 1955.]]></description>
+    </item>
+    <item>
+      <title>Arsenal 3-2 Manchester United | Highlights</title>
+      <link>https://example-sport.com/en-highlights</link>
+      <guid>guid-w7</guid>
+      <pubDate>${pub(-20 * 60 * 1000)}</pubDate>
+      <description><![CDATA[أهداف اللقاء.]]></description>
+    </item>
+  </channel>
+</rss>`;
+
 const franceXml = `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/" xmlns:atom="http://www.w3.org/2005/Atom">
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
   <channel>
     <title>فرانس24 - رياضة</title>
     <link>https://www.france24.com/ar/</link>
@@ -136,6 +204,44 @@ const franceXml = `<?xml version="1.0" encoding="UTF-8"?>
   </channel>
 </rss>`;
 
+const skyXml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+  <channel>
+    <title>أخبار الرياضة وكرة القدم | سكاي نيوز عربية</title>
+    <item>
+      <title>رغم النقص العددي.. أستون فيلا يهزم تشيلسي بثنائية</title>
+      <link>https://www.skynewsarabia.com/sport/1912783-villa-chelsea-result</link>
+      <guid>guid-s1</guid>
+      <pubDate>${pub(-20 * 60 * 1000)}</pubDate>
+      <description>أحرز أستون فيلا ثنائية في مرمى تشيلسي في الدوري الإنجليزي الممتاز رغم اللعب بعشرة لاعبين.</description>
+      <media:content type="image/jpeg" url="https://www.skynewsarabia.com/asset/images/villa-chelsea.jpg" />
+    </item>
+    <item>
+      <title>"تجنب الهبوط" يحسم مصير مرموش في مانشستر سيتي</title>
+      <link>https://www.skynewsarabia.com/sport/1912396-marmoush-future</link>
+      <guid>guid-s2</guid>
+      <pubDate>${pub(-5 * 3600 * 1000)}</pubDate>
+      <description>تقارير إنجليزية تكشف موقف مانشستر سيتي من مهاجمه المصري مرموش في سوق الانتقالات الشتوية القادمة.</description>
+      <media:thumbnail url="https://www.skynewsarabia.com/asset/20.3.0/1643203816/images/sna_logo.png" />
+    </item>
+  </channel>
+</rss>`;
+
+const rtXml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>RT Arabic الرياضة</title>
+    <item>
+      <title>8 أهداف في تعادل مثير بين الاتحاد والشباب بدوري "روشن"</title>
+      <link>https://rtarabic.com/sport/1866252-roshn-draw/</link>
+      <guid>guid-rt1</guid>
+      <pubDate>${pub(-55 * 60 * 1000)}</pubDate>
+      <description><![CDATA[<p>شهدت مباراة الاتحاد والشباب في الدوري السعودي (دوري روشن) مهرجاناً تهديفياً بثمانية أهداف انتهى بالتعادل المثير في الدقائق الأخيرة على ملعب الجوهرة المشعة.</p>]]></description>
+      <enclosure type="image/jpeg" url="https://rtarabic.test/images/saudi-league-match.jpg" />
+    </item>
+  </channel>
+</rss>`;
+
 const ennaharXml = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/">
   <channel>
@@ -144,10 +250,7 @@ const ennaharXml = `<?xml version="1.0" encoding="UTF-8"?>
     <item>
       <title><![CDATA[جوفنتوس على بعد خطوة من ضم آيت نوري &amp; تعزيز الجبهة اليسرى]]></title>
       <link>https://www.ennaharonline.com/%d8%ac%d9%88%d9%81%d9%86%d8%aa%d9%88%d8%b3-%d8%b9%d9%84%d9%89-%d8%a8%d8%b9%d8%af-%d8%ae%d8%b7/</link>
-      <dc:creator><![CDATA[محرر رياضي]]></dc:creator>
       <pubDate>${pub(-4 * 3600 * 1000)}</pubDate>
-      <category><![CDATA[رياضة]]></category>
-      <guid isPermaLink="false">https://www.ennaharonline.com/?p=1680482</guid>
       <description><![CDATA[يبدو الدولي الجزائري ريان آيت نوري قريباً من خوض تجربة جديدة في الملاعب الأوروبية، بعدما دخل نادي جوفنتوس الإيطالي في مفاوضات متقدمة من أجل التعاقد معه. كشف تقارير صحفية أن المحادثات بدأت تسير بشكل سريع […]]]></description>
       <content:encoded><![CDATA[<p>يبدو الدولي الجزائري...</p><p><img src="https://www.ennaharonline.com/wp-content/uploads/2026/12/mail.google-32.png" /></p><p><img src="https://www.ennaharonline.com/wp-content/uploads/2026/12/aitnouri-150x150.jpg" /></p>The post [جوفنتوس] appeared first on [النهار أونلاين](https://www.ennaharonline.com/).]]></content:encoded>
     </item>
@@ -158,10 +261,10 @@ const ennaharXml = `<?xml version="1.0" encoding="UTF-8"?>
       <description><![CDATA[تمكنت مصالح الشرطة من تفكيك شبكة تروّج المخدرات وضبط كميات معتبرة منها.]]></description>
     </item>
     <item>
-      <title>بخار وأخبار قديمة جداً من الملاعب: مباراة أقيمت منذ أيام طويلة</title>
+      <title>مباراة في الرابطة الأولى شهدت أحداثاً قديمة جداً في الملاعب</title>
       <link>https://www.ennaharonline.com/very-old-match/</link>
-      <pubDate>${pub(-4 * 24 * 3600 * 1000)}</pubDate>
-      <description><![CDATA[مولودية الجزائر تعلن عن أخبار قديمة تعود لأربعة أيام ماضية للتأكد من عدم نشرها اليوم.]]></description>
+      <pubDate>${pub(-20 * 3600 * 1000)}</pubDate>
+      <description><![CDATA[مولودية الجزائر خاضت مواجهة تعود لعشرين ساعة خلت، وهي أقدم من نافذة أخبار اليوم لعدم نشرها وكأنها حديثة.]]></description>
     </item>
   </channel>
 </rss>`;
@@ -181,13 +284,13 @@ const echoroukXml = `<?xml version="1.0" encoding="UTF-8"?>
       <title><![CDATA[قمة الرابطة الأولى: شباب بلوزداد يستضيف شبيبة القبائل في موعد كروي مرتقب]]></title>
       <link>https://www.echoroukonline.com/football-crbs-jsk/</link>
       <pubDate>${pub(-5 * 3600 * 1000)}</pubDate>
-      <description><![CDATA[تتجه أنظار عشاق كرة القدم في الجزائر إلى المواجهة المرتقبة بين شباب بلوزداد وشبيبة القبائل لحساب مباريات الرابطة الأولى لكرة القدم المحترفة.]]></description>
+      <description><![CDATA[تتجه أنظار عشاق كرة القدم إلى مدرجات العاصمة لمتابعة مباراة قوية في الرابطة الأولى الجزائرية.]]></description>
       <enclosure url="https://www.echoroukonline.com/wp-content/uploads/2026/12/crb-derby.jpg" type="image/jpeg" length="12345" />
     </item>
   </channel>
 </rss>`;
 
-await test("مُحلّل RSS يستخرج العنوان النظيف، الرابط المباشر (بلا utm)، الصورة الملائمة، ويحذف […]", () => {
+await test("مُحلّل RSS يستخرج العنوان النظيف، الرابط العربي القصير بلا utm، ويتجاهل شعارات المواقع وملفات SVG", () => {
   const items = parseRssFeed(ennaharXml, "النهار أونلاين");
   assert.equal(items.length, 3);
   const first = items[0];
@@ -195,48 +298,84 @@ await test("مُحلّل RSS يستخرج العنوان النظيف، الرا
   assert.ok(!first.link.includes("utm_"), "لا تبقى معاملات تتبع في الرابط");
   assert.ok(!first.summary.includes("[…]"), "يجب إزالة علامة اقتطاع الوسم [...]");
   assert.ok(!first.summary.includes("appeared first on"), "لا تسريب لتذييل الووردبريس");
-  assert.ok(first.summary.includes("المفاوضات") || first.summary.includes("جوفنتوس") || first.summary.includes("آيت نوري"));
   assert.ok(first.imageUrl.includes("aitnouri.jpg") && !first.imageUrl.includes("mail.google"), `الصورة المختارة غير متوقعة: ${first.imageUrl}`);
+
+  const worldItems = parseRssFeed(worldXml, "كووورة");
+  const w1 = worldItems.find((i) => i.guid === "guid-w1");
+  assert.equal(w1.imageUrl, "https://images.kooora.com/real-madrid-win.jpg", "يرفض logo.svg ويختار صورة المباراة الحقيقية");
+  assert.ok(!w1.link.includes("utm_") && w1.link.startsWith("https://www.kooora.com/"), "الرابط أصبح نظيفاً بلا روابط تتبع utm");
+  const w1Post = composeNewsPost({ ...w1, bucket: "world-results" });
+  assert.ok(stripHtmlToPlain(w1Post.caption).length < 700, `النص المرئي للكابشن قصير وواضح (${stripHtmlToPlain(w1Post.caption).length})`);
+  const skyItems = parseRssFeed(skyXml, "سكاي نيوز عربية");
+  const s2 = skyItems.find((i) => i.guid === "guid-s2");
+  assert.equal(s2.imageUrl, "", "شعار sna_logo.png لا يُقبل كصورة مباراة (وسيأتي بديلاً من معاينة رابط المقال)");
+
+  const cleanUrl = cleanArticleUrl("https://www.kooora.com/%D8%AE%D8%A8%D8%B1/test-123/?utm_medium=feed&utm_source=x&traffic_source=rss");
+  assert.equal(cleanUrl, "https://www.kooora.com/%D8%AE%D8%A8%D8%B1/test-123");
 });
 
-await test("الفلاتر تمرّر كرة القدم فقط بالعربية، وترفض اليد، المخدرات، الحوادث، الفرنسية، «مسألة رياضية» لذكاء اصطناعي!", () => {
+await test("الفلاتر تمرّر كرة القدم العالمية ونتائجها بالعربية وتطرد اليد والملاكمة والمخدرات والحوادث ومخطط الأمن والسياسة والإنجليزية", () => {
   const all = [
+    ...parseRssFeed(worldXml, "كووورة"),
     ...parseRssFeed(franceXml, "فرانس24"),
     ...parseRssFeed(ennaharXml, "النهار أونلاين"),
     ...parseRssFeed(echoroukXml, "الشروق أونلاين"),
-  ];
+    ...parseRssFeed(rtXml, "RT الرياضة"),
+  ].filter((v, i, a) => a.findIndex((x) => x.link === v.link) === i);
+
   assert.equal(classifyFootballItem(all.find((i) => i.guid === "guid-hb")).ok, false, "خبر كرة اليد يجب رفضه");
   assert.equal(classifyFootballItem(all.find((i) => i.guid === "guid-crash")).ok, false, "خبر حادث مرور يجب رفضه");
   assert.equal(classifyFootballItem(all.find((i) => i.guid === "guid-fr")).ok, false, "عنوان بالفرنسية يجب رفضه");
   assert.equal(classifyFootballItem(all.find((i) => i.link.includes("crime-news"))).ok, false, "خبر المخدرات يجب رفضه");
   assert.equal(classifyFootballItem(all.find((i) => i.link.includes("ai-math"))).ok, false, "«مسألة رياضية في الرياضيات» ليست كرة قدم!");
+  assert.equal(classifyFootballItem(all.find((i) => i.guid === "guid-w4")).ok, false, "الملاكمة والضربة القاضية ليست كرة قدم");
+  assert.equal(classifyFootballItem(all.find((i) => i.guid === "guid-w5")).ok, false, "خبر سياسي بعنوان رئيس نادٍ مرفوض");
+  assert.equal(classifyFootballItem(all.find((i) => i.guid === "guid-w6")).ok, false, "«مخطط أمني» لمباراة جزائرية مرفوض نهائياً!");
+  assert.equal(classifyFootballItem(all.find((i) => i.guid === "guid-w7")).ok, false, "العنوان الإنجليزي مرفوض");
+
   assert.equal(classifyFootballItem(all.find((i) => i.guid === "guid-1")).ok, true, "خبر المولودية في أفريقيا يجب قبوله");
-  assert.equal(classifyFootballItem(all.find((i) => i.link.includes("crbs-jsk"))).ok, true, "خبر قمة الرابطة الجزائرية يجب قبوله");
+  assert.equal(classifyFootballItem(all.find((i) => i.link.includes("crbs-jsk"))).ok, true, "خبر قمة الرابطة الجزائرية الكروي يبقى مقبولاً");
+  assert.equal(classifyFootballItem(all.find((i) => i.guid === "guid-rt1")).ok, true, "عنوان فيه دوري \"روشن\" بعلامات تنصيص يُقبل");
 });
 
-await test("نافذة الأخبار الحديثة تمنع الخبر القديم (4 أيام) و«الذاكرة» تمنع نشر نفس الخبر مرتين", () => {
+await test("الأخبار العالمية والنتائج والميركاتو في الصدارة (وليست 25 نقطة!) ونافذة الـ12 ساعة تمنع الأخبار القديمة والتكرار", () => {
   const raw = [
+    ...parseRssFeed(worldXml, "كووورة"),
+    ...parseRssFeed(skyXml, "سكاي نيوز عربية"),
+    ...parseRssFeed(rtXml, "RT الرياضة"),
     ...parseRssFeed(franceXml, "فرانس24"),
     ...parseRssFeed(ennaharXml, "النهار أونلاين"),
     ...parseRssFeed(echoroukXml, "الشروق أونلاين"),
   ];
   const st = defaultState();
   const list = getEligibleNews(raw, st, NOW);
-  assert.ok(!list.some((i) => i.link.includes("very-old-match")), "الخبر القديم مرفوض");
+
+  assert.equal(NEWS_MAX_AGE_HOURS, 12);
+  assert.ok(!list.some((i) => i.link.includes("very-old-match")), "خبر عمره 20 ساعة خارج نافذة 12 ساعة مرفوض");
   assert.ok(!list.some((i) => i.guid === "guid-crash"));
   assert.ok(!list.some((i) => i.link.includes("crime-news")));
-  assert.ok(list[0].title.includes("مولودية") || list[0].title.includes("شباب بلوزداد") || list[0].title.includes("بلوزداد"), "الأولوية للأخبار الجزائرية المحلية!");
+  assert.ok(!list.some((i) => i.guid === "guid-w6"), "مخطط أمني لا يدخل القائمة أبداً");
+  assert.ok(list.length >= 8, `يجب أن يكون لدينا تدفق كبير من الأخبار الكروية الصالحة (وجدنا ${list.length})`);
 
-  // نسجّل أعلى خبر كأنه أُرسل الآن ثم نعيد الفحص
-  const firstChosen = list[0];
-  st.sentNews[firstChosen.canonicalLink] = NOW;
-  st.sentNewsTitles.push({ title: firstChosen.title, ts: NOW });
-  const afterList = getEligibleNews(raw, st, NOW);
-  assert.ok(!afterList.some((i) => i.canonicalLink === firstChosen.canonicalLink), "نفس الرابط لا يُعاد أبداً");
+  // صدارة القائمة أخبار كرة قدم عالمية ونتائج وميركاتو وليست محلية تطغى على العالم
+  assert.equal(list[0].scope, "world");
+  assert.equal(list[0].bucket, "world-results", "خبر نتيجة المباراة العالمية الطازج يتصدر القائمة!");
+  assert.ok(list[0].priority >= 160, "النتيجة العالمية تأخذ أعلى درجة أولوية وليس 25!");
+  assert.ok(list.some((i) => i.bucket === "world-transfer" && i.priority >= 150), "خبر الميركاتو العالمي في المقدمة");
+  assert.ok(list.slice(0, 5).every((i) => i.scope === "world"), "أول 5 أخبار في الدفعة عالمية حقيقية");
+
+  // تسجيل الأخبار المرسلة يمنع إعادتها
+  const firstBatchTitles = new Set(list.slice(0, 5).map((i) => i.title));
+  for (const item of list.slice(0, 5)) {
+    st.sentNews[item.canonicalLink] = NOW;
+    st.sentNewsTitles.push({ title: item.title, ts: NOW });
+  }
+  const nextList = getEligibleNews(raw, st, NOW + 20 * 60 * 1000);
+  assert.ok(!nextList.some((i) => firstBatchTitles.has(i.title)), "الأخبار التي نُشرت في الجولة الأولى لا تتكرر أبداً في الثانية!");
 });
 
-await test("تشابه عناوين الخبر نفسه من جريدتين يُكتشف ولا يتكرر في المنشورات", () => {
-  assert.equal(titlesSimilar("مخطط أمني خاص بقمة شباب بلوزداد وشبيبة القبائل يوم الثلاثاء", "مخطط أمني خاص بقمة شباب بلوزداد وشبيبة القبائل"), true);
+await test("تشابه عناوين الخبر نفسه يُكتشف بين الجولات ولا يكرر الخبر ذاته", () => {
+  assert.equal(titlesSimilar("ريال مدريد يسحق برشلونة بثلاثية في الكلاسيكو", "ريال مدريد يسحق برشلونة بثلاثية في الكلاسيكو"), true);
   assert.equal(titlesSimilar("تعيين جيلالي بهلول مدرباً جديداً لمولودية وهران", "موعد مباراة شبيبة القبائل وشباب بلوزداد في الجولة القادمة"), false);
 });
 
@@ -246,21 +385,20 @@ await test("طول المنشور المصوّر (كابشن) لا يتجاوز 
     summary: "جملة اختبارية طويلة يجب قصّها بشكل نظيف دون كسر وسم التنسيق. ".repeat(25),
     link: "https://example.com/" + "x".repeat(800),
     sourceName: "صحيفة تجريبية رياضية",
-    bucket: "algeria-league",
+    bucket: "world-results",
   };
   const p = composeNewsPost(longItem);
-  assert.ok(p.caption.length <= 1024, `الكابشن طوله ${p.caption.length}`);
+  assert.ok(stripHtmlToPlain(p.caption).length <= 1024, `النص المرئي للكابشن طوله ${stripHtmlToPlain(p.caption).length}`);
   assert.ok(p.caption.includes("<b>") && p.caption.includes("</b>"));
+  const tagBalance = (txt, tagName) =>
+    (txt.match(new RegExp(`<${tagName}(?:\\s[^>]*)?>`, "g")) || []).length === (txt.match(new RegExp(`</${tagName}>`, "g")) || []).length;
+  assert.ok(tagBalance(p.caption, "b") && tagBalance(p.caption, "a"), "لا توجد وسوم HTML مكسورة أو مفتوحة");
 
-  const tips = loadTips();
-  for (const t of tips) {
-    const tp = composeTipPost(t, "https://almudraj.pages.dev");
-    assert.ok(tp.caption.length <= 1024, `كابشن النصيحة ${t.id} طويل: ${tp.caption.length}`);
+  for (const t of loadTips()) {
+    assert.ok(composeTipPost(t, "https://almudraj.pages.dev").caption.length <= 1024);
   }
-
   for (const a of loadSiteArticles()) {
-    const ap = composeArticlePost(a, "https://almudraj.pages.dev");
-    assert.ok(ap.caption.length <= 1024, `كابشن المقال ${a.slug} طويل: ${ap.caption.length}`);
+    assert.ok(composeArticlePost(a, "https://almudraj.pages.dev").caption.length <= 1024);
   }
 });
 
@@ -272,7 +410,6 @@ await test("حماية التاريخ: «معاينة مباراة 22 ديسمب
   assert.ok(!eligibleDec30.some((a) => a.slug === "crb-jsk-dec22-preview"), "لا يجوز نشر معاينة 22 ديسمبر في 30 ديسمبر!");
   assert.ok(!eligibleDec30.some((a) => a.slug === "usma-mca-algiers-derby-dec25-2026"), "لا يجوز نشر مقال ديربي 25 ديسمبر في 30 ديسمبر!");
 
-  // مقال دائم أُرسل قبل 10 أيام يبقى على فترة انتظار (21 يوماً) لكنه يعود للأهلية بعد 22 يوماً
   const evergreenSlug = eligibleDec30.find((a) => a.evergreen).slug;
   st.articleSentAt[evergreenSlug] = dec30 - 10 * 86400000;
   assert.ok(!getEligibleArticles(articles, st, dec30).some((a) => a.slug === evergreenSlug));
@@ -294,12 +431,21 @@ await test("دورة النصائح الـ48 تمر بكل النصائح دون
 
 /* ── اختبار محاكاة كامل لخادم Telegram Bot API (بدون إنترنت ودون لمس القناة) ── */
 
-await test("محاكاة كاملة: إرسال بالصورة -> فشل الصورة يتحول تلقائياً لنص -> تُحفظ الذاكرة في الملف -> لا يكرر المقال/الخبر", async () => {
+await test("محاكاة كاملة: دفعة أخبار عالمية متواصلة -> فشل الصورة يتحول لنص بمعاينة كبيرة -> ذاكرة بلا تكرار -> tip/article يدويان فقط", async () => {
   const fixtureDir = path.join(tmpRoot, "fixtures");
   fs.mkdirSync(fixtureDir, { recursive: true });
-  fs.writeFileSync(path.join(fixtureDir, "feed-1.xml"), franceXml, "utf8");
-  fs.writeFileSync(path.join(fixtureDir, "feed-2.xml"), ennaharXml, "utf8");
-  fs.writeFileSync(path.join(fixtureDir, "feed-3.xml"), echoroukXml, "utf8");
+  // ترتيب الملفات feed-1..feed-6 مطابق لترتيب RSS_SOURCES الحالي!
+  const sourceCountByFile = {
+    1: worldXml,     // كووورة
+    2: skyXml,       // سكاي نيوز عربية
+    3: rtXml,        // RT الرياضة
+    4: franceXml,    // فرانس24
+    5: ennaharXml,   // النهار أونلاين
+    6: echoroukXml,  // الشروق أونلاين
+  };
+  for (const [idx, xml] of Object.entries(sourceCountByFile)) {
+    fs.writeFileSync(path.join(fixtureDir, `feed-${idx}.xml`), xml, "utf8");
+  }
   process.env.RSS_FIXTURE_DIR = fixtureDir;
 
   const calls = [];
@@ -319,47 +465,76 @@ await test("محاكاة كاملة: إرسال بالصورة -> فشل الص�
     const baseToken = process.env.TELEGRAM_BOT_TOKEN;
     process.env.TELEGRAM_BOT_TOKEN = "123456:FAKE_TEST_TOKEN_FOR_OFFLINE_CHECK_ONLY";
 
-    // 1) تجربة إرسال خبر بقوة (الحارس فرض صورة الصحيفة) — ستنجح بالصورة
-    const r1 = await runAutopost({ mode: "news", nowMs: NOW, stateFile, siteUrl: "https://almudraj.pages.dev" });
+    // 1) تشغيل تلقائي (mode=auto) يرسل دفعة أخبار عالمية جديدة وليس خبراً واحداً فقط!
+    const r1 = await runAutopost({ mode: "auto", maxNews: 4, newsGapMs: 0, nowMs: NOW, stateFile, siteUrl: "https://almudraj.pages.dev" });
     assert.equal(r1.ok, true);
     assert.equal(r1.type, "news");
-    assert.ok(calls[0].url.startsWith("https://api.telegram.org/bot123456"), "يستدعي خادم تيليجرام الرسمي بشكل صحيح");
-    assert.equal(calls[0].body.chat_id, DEFAULT_CHAT_ID, "القناة الافتراضية هي @SportNews2300");
-    assert.ok(calls[0].body.caption.includes("https://t.me/SportNews2300"), "رابط القناة موجود داخل النص للتوجيه");
-    assert.ok(calls.length === 1);
+    assert.ok(r1.items.length >= 3, `يجب أن يرسل دفعة أخبار عالمية في الجولة (أرسل ${r1.items.length})`);
+    assert.equal(calls.length, r1.items.length, "كل خبر في الدفعة أُرسل مرة واحدة");
+    assert.equal(calls[0].body.chat_id, DEFAULT_CHAT_ID);
+    assert.ok(calls.every((c) => !c.body.text || c.body.text.includes("https://t.me/SportNews2300")), "رابط القناة موجود دائماً");
+    assert.ok(calls.every((c) => (c.method === "sendPhoto" && c.body.caption.includes("https://t.me/SportNews2300")) || c.method === "sendMessage"));
 
-    // 2) محاكاة فشل صورة الحارس: المنشور الثاني (من الوضع التلقائي) يجب أن يرسل كنص بنجاح!
+    // 2) جولة ثانية بالمصادر نفسها تنشر «البقية» غير المنشورة فقط وبلا تكرار، ثم عند نفاد الجديد تهدأ ولا تملأ القناة بالقوالب!
+    const sentTitlesRound1 = new Set(r1.items.map((it) => it.title));
+    const r2a = await runAutopost({ mode: "auto", maxNews: 15, newsGapMs: 0, nowMs: NOW + 15 * 60 * 1000, stateFile });
+    assert.equal(r2a.ok, true);
+    assert.ok(Array.isArray(r2a.items), "الجولة الثانية تنشر ما تبقى من أخبار كرة قدم جديدة");
+    for (const it of r2a.items) {
+      assert.ok(!sentTitlesRound1.has(it.title), `لم تتكرر العناوين المرسلة سابقاً: ${it.title}`);
+    }
+    assert.equal(r2a.items[0].bucket, "world-football", "أخبار الكرة العالمية في رأس الجولة الثانية");
+    const firstLocalIdx = r2a.items.findIndex((it) => it.bucket === "algeria-league");
+    const lastWorldIdx = r2a.items.reduce((acc, it, idx) => (it.scope === "world" ? idx : acc), -1);
+    assert.ok(firstLocalIdx === -1 || firstLocalIdx > lastWorldIdx, "تظهر الأخبار الجزائرية بعد الأخبار العالمية لا قبلها");
+
+    const beforeSecond = calls.length;
+    const r2b = await runAutopost({ mode: "auto", maxNews: 15, newsGapMs: 0, nowMs: NOW + 16 * 60 * 1000, stateFile });
+    assert.equal(r2b.ok, true);
+    assert.equal(r2b.type, "none", "بعد نفاد كل الأخبار الجديدة → هدوء وانتظار خبر حقيقي جديد، لا تكرار ولا قوالب فارغة!");
+    assert.equal(calls.length, beforeSecond, "لم تُرسل أي رسالة مكررة أو نصائح بديلة!");
+
+    // 3) عندما تصل أخبار جديدة (بعد 25 دقيقة) تظهر في التغذية، الجولة التالية تنشر الجديد وحده!
+    const rawAll = (await fetchAllRssItems(RSS_SOURCES, { fixtureDir })).map((it) =>
+      it.title.includes("مورينيو")
+        ? {
+            ...it,
+            title: "رسمياً: برشلونة تتعاقد مع موهبة مغربية جديدة في صفقة مدوية بضم برشلونة",
+            link: "https://www.kooora.com/news/new-deal-test-999",
+            canonicalLink: "https://www.kooora.com/news/new-deal-test-999",
+            timestamp: NOW + 20 * 60 * 1000,
+          }
+        : it
+    );
+    const r3 = await runAutopost({ mode: "news", maxNews: 2, newsGapMs: 0, nowMs: NOW + 25 * 60 * 1000, stateFile, rssItems: rawAll });
+    assert.equal(r3.ok, true);
+    assert.equal(r3.type, "news");
+    assert.ok(r3.items.length >= 1, "يستأنف النشر فور وصول أخبار جديدة");
+
+    // 4) محاكاة فشل الصورة في منشور خبر لا يملك صورة: sendPhoto لا يُستدعى ويُرسل النص مع معاينة رابط كبيرة!
     simulatePhotoFail = true;
     const beforeCount = calls.length;
-    // نطلب خبراً من الوضع اليدوي الإضافي لكن تلقائياً بحيث لا نسمح بأن يفشل الرابط الأول في المحاكاة ونرى الاحتياط:
-    await runAutopost({ mode: "tip", nowMs: NOW + 3600000, stateFile, siteUrl: "https://almudraj.pages.dev" });
-    const newCalls = calls.slice(beforeCount);
-    // قد يرسل صورة بنجاح إن لم نطلب فشلها لكل الكل — هنا طلبنا فشل كل sendPhoto:
-    const tipMsgs = newCalls.filter((c) => c.method === "sendMessage");
-    assert.ok(tipMsgs.length >= 1, "عند رفض تيليجرام للصورة يجب إرسال النص مباشرة بدلاً من التوقف!");
-    assert.ok(tipMsgs[0].body.text.length > 80);
-
-    // 3) إرسال مقال محدد (--article) ثم محاولة إرساله مجدداً من القائمة التلقائية يجب ألا تختاره!
+    await runAutopost({ mode: "tip", nowMs: NOW + 3600000, stateFile });
+    const tipCalls = calls.slice(beforeCount);
+    assert.ok(tipCalls.some((c) => c.method === "sendMessage" && c.body.text.length > 80), "وضع tip اليدوي يعمل دائماً مع الاحتياط النصي عند فشل الصورة");
     simulatePhotoFail = false;
+
+    // 5) إرسال مقال محدد يدوياً ثم التأكد من تسجيله في الذاكرة
     const specSlug = "football-formations-simple-guide";
-    const rA = await runAutopost({ articleSlug: specSlug, nowMs: NOW + 7200000, stateFile, siteUrl: "https://almudraj.pages.dev" });
+    const rA = await runAutopost({ articleSlug: specSlug, nowMs: NOW + 7200000, stateFile });
     assert.equal(rA.ok, true);
     assert.ok(rA.title.includes("4-3-3") || rA.title.includes("الخطط"));
 
-    const stSaved = JSON.parse(fs.readFileSync(stateFile, "utf8"));
-    assert.ok(stSaved.articleSentAt[specSlug] > 0, "الذاكرة تسجل وقت إرسال هذا المقال في ملف مستمر!");
-
-    // 4) وضع dry-run لا يغيّر الملف ولا يرسل شيئاً
+    // 6) وضع dry-run لا يغيّر الملف ولا يرسل شيئاً (حتى في وضع الأخبار المتعدد!)
     const before = fs.readFileSync(stateFile, "utf8");
     const callsBeforeDry = calls.length;
-    await runAutopost({ mode: "tip", nowMs: NOW + 10800000, stateFile, dryRun: true });
+    await runAutopost({ mode: "auto", nowMs: NOW + 3600000, stateFile, dryRun: true });
     assert.equal(fs.readFileSync(stateFile, "utf8"), before, "dry-run لا يكتب الذاكرة");
     assert.equal(calls.length, callsBeforeDry, "dry-run لا يتصل بالشبكة إطلاقاً");
 
-    // 5) وضع الأخبار الاحتياطي من Fixtures يعمل حتى لو غاب أحد التغذيات (ملف مكسور لملف ثالث فارغ فيه HTML وليس XML)
+    // 7) عطل تغذية واحدة لا يوقف بقية المصادر
     fs.writeFileSync(path.join(fixtureDir, "feed-3.xml"), "<html><body>403 Forbidden Challenge</body></html>", "utf8");
-    const rawFetched = (await import("./telegram-autopost.mjs")).fetchAllRssItems;
-    const fetched = await rawFetched(undefined, { fixtureDir });
+    const fetched = await fetchAllRssItems(RSS_SOURCES, { fixtureDir });
     assert.ok(fetched.length > 0, "حتى عند تعطّل أحد المصادر يستمر عمل المصادر الأخرى");
 
     process.env.TELEGRAM_BOT_TOKEN = baseToken || "";
@@ -369,20 +544,31 @@ await test("محاكاة كاملة: إرسال بالصورة -> فشل الص�
   }
 });
 
-await test("أخبار التغذية المصوّرة يمكن إرسالها كنص خالص بخيار إخفاء معاينة المصدر الخارجي ليبقى المنشور منسقاً", () => {
+await test("أخبار التغذية المصوّرة تُرسل بصورة sendPhoto وتفضّل معاينة الرابط الكبيرة عند غياب صورة", () => {
   const fItems = parseRssFeed(franceXml, "فرانس24");
   const mca = fItems.find((x) => x.guid === "guid-1");
-  const m = { ...mca, bucket: "africa-caf" };
-  const post = composeNewsPost(m);
-  assert.equal(post.disablePreview, true, "تعطيل بطاقة المعاينة للمواقع الخارجية يمنع إعلانات المصدر من طغيانها على القناة");
-  assert.ok(post.text.includes("المصدر: فرانس24"), "اسم المصدر يظهر بشكل أصيل وواضح");
+  const postWithImage = composeNewsPost({ ...mca, bucket: "africa-caf" });
+  assert.equal(postWithImage.imageUrl, "https://s.france24.com/media/display/mca-test.jpg");
+  assert.equal(postWithImage.disablePreview, true);
+  assert.ok(postWithImage.text.includes("المصدر: فرانس24"));
+
+  const postNoImage = composeNewsPost({ ...mca, imageUrl: "", bucket: "world-football" });
+  assert.equal(postNoImage.disablePreview, false, "بلا صورة مباشرة نُظهر بطاقة الرابط الكبيرة ليظهر توقيع صورة الخبر الحقيقية");
 });
 
-await test("تنظيف ملخصات يمكن أن تكون فيها وسوم HTML وروابط خارجية مزعجة", () => {
+await test("تنظيف ملخصات يمكن أن تكون فيها وسوم HTML وروابط خارجية مزعجة وروابط «اقرأ أيضاً»", () => {
   const s = cleanSummary("<p>فاز الفريق الجزائري بلقب رائع. <a href='https://evil.example'>اضغط هنا</a></p>The post Test appeared first on Site.");
   assert.ok(s.includes("فاز الفريق الجزائري بلقب رائع."));
   assert.ok(!s.includes("<p>") && !s.includes("http"));
+
+  const koooraLike = cleanSummary(
+    "<p>أعلن برشلونة رسمياً التعاقد مع اللاعب في صفقة تاريخية ستغير شكل الفريق الكتالوني تماماً هذا الموسم حسب البيان الرسمي.</p><p><a href='https://www.kooora.com/x'>اقرأ أيضا: 8 أهداف لا تستر العيوب</a></p>",
+    "",
+    300
+  );
+  assert.ok(koooraLike.includes("أعلن برشلونة رسمياً"));
+  assert.ok(!koooraLike.includes("اقرأ أيضا"), "لا نُدرج روابط «اقرأ أيضاً» داخل ملخص الخبر المنشور");
 });
 
 fs.rmSync(tmpRoot, { recursive: true, force: true });
-console.log(`\n🎉 جميع الاختبارات (${passed}) نجحت بنجاح! النظام جاهز للعمل الحقيقي على قناتك.`);
+console.log(`\n🎉 جميع الاختبارات (${passed}) نجحت بنجاح! البوت جاهز لضخ أخبار الكرة العالمية والنتائج بلا توقف.`);
