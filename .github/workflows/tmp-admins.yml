@@ -1,0 +1,52 @@
+name: tmp-admins-check-branch-only
+on:
+  push:
+    branches:
+      - arena/68c52dd3-sport-news
+    paths:
+      - ".github/workflows/tmp-admins.yml"
+permissions:
+  contents: write
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: arena/68c52dd3-sport-news
+      - name: Check channel admins and exact author of #228/#230 vs #231
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python3 - <<'PY'
+          import urllib.request, json, re, os
+          tok = os.environ["TG_TOKEN"]
+          chat = os.environ.get("TG_CHAT") or "@SportNews2300"
+          lines = []
+          try:
+              u = "https://api.telegram.org/bot" + tok + "/getChatAdministrators?chat_id=" + urllib.request.quote(str(chat))
+              r = json.loads(urllib.request.urlopen(u, timeout=20).read().decode())
+              for m in r.get("result", []):
+                  usr = m.get("user", {})
+                  lines.append("ADMIN: username=@%s name=%s is_bot=%s status=%s can_post=%s can_del=%s" % (usr.get("username"), usr.get("first_name"), usr.get("is_bot"), m.get("status"), m.get("can_post_messages"), m.get("can_delete_messages")))
+          except Exception as e:
+              lines.append("admins err " + str(e)[:200])
+          req = urllib.request.Request("https://t.me/s/SportNews2300?before=233", headers={"User-Agent": "Mozilla/5.0"})
+          raw = urllib.request.urlopen(req, timeout=25).read().decode("utf-8", "ignore")
+          blocks = re.split(r'data-post="SportNews2300/', raw)[1:]
+          for b in blocks:
+              mid = b.split('"')[0]
+              if mid not in ("228", "229", "230", "231"):
+                  continue
+              info = re.search(r'class="tgme_widget_message_info[^"]*"[^>]*>(.*?)</div>', b, re.S)
+              auth = re.search(r'tgme_widget_message_author[^"]*"[^>]*>(.*?)</div>', b, re.S)
+              lines.append("MSG " + mid + " info=" + (info.group(0)[:500] if info else "?") + " author=" + (auth.group(0)[:400] if auth else "-"))
+          open("admins-report.txt", "w", encoding="utf-8").write("\n".join(lines) + "\n")
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add admins-report.txt
+          git commit -m "chore: write admins-report.txt"
+          git push origin HEAD:refs/heads/arena/68c52dd3-sport-news
