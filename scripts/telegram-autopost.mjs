@@ -344,6 +344,7 @@ async function attemptType(type, ctx) {
     const maxCount = Math.max(1, Math.min(15, Number(ctx.maxNews) || DEFAULT_MANUAL_NEWS_PER_RUN));
     const gapMs = dryRun ? 0 : (ctx.newsGapMs ?? NEWS_POST_GAP_MS);
     const failedLinks = new Set();
+    const failedDetails = [];
     const batchLinks = new Set(); // يمنع تكرار العنصر نفسه داخل الجولة حتى في وضع المعاينة (dryRun)
     const batchTitles = [];
     const published = [];
@@ -367,12 +368,15 @@ async function attemptType(type, ctx) {
       const res = await publishPost(post, { chatId, dryRun });
       if (!res.ok) {
         failedLinks.add(chosen.canonicalLink);
+        failedDetails.push(`${chosen.title.slice(0, 45)}: ${res.description || "سبب غير معروف"}`);
         console.error(`تعذّر إرسال خبر «${chosen.title}»: ${res.description}`);
         if (/chat not found|Forbidden|bot was blocked|401|Unauthorized/i.test(res.description || "")) {
           return {
             ok: false,
             type: "news",
             error: res.description,
+            failedDetails,
+            feedStats: Array.isArray(rawItems.feedStats) ? rawItems.feedStats : [],
             items: published,
             count: published.length,
             title: published[0]?.title || "",
@@ -409,8 +413,26 @@ async function attemptType(type, ctx) {
     }
 
     if (published.length === 0) {
-      console.log(`لا توجد أخبار كرة قدم جديدة غير منشورة الآن ضمن آخر ${NEWS_MAX_AGE_HOURS} ساعة — البوت سيبحث مجدداً في الجولة القادمة.`);
-      return null;
+      if (failedDetails.length > 0) {
+        return {
+          ok: false,
+          type: "news",
+          error: failedDetails.slice(0, 3).join(" // ").slice(0, 450),
+          failedDetails,
+          feedStats: Array.isArray(rawItems.feedStats) ? rawItems.feedStats : [],
+          items: [],
+          count: 0,
+          title: "",
+          previewText: "",
+        };
+      }
+      return {
+        ok: true,
+        type: "none",
+        feedStats: Array.isArray(rawItems.feedStats) ? rawItems.feedStats : [],
+        items: [],
+        count: 0,
+      };
     }
 
     return {
@@ -584,7 +606,10 @@ function reportRunToGithub(res, dryRun) {
     if (!res.ok) {
       lines.push(`## ⚠️ تعذّر نشر المنشور`);
       lines.push("");
-      lines.push("السبب باختصار: تأكد أن البوت مشرف في القناة مع صلاحية «نشر الرسائل». لم يُخترع أي خبر ولم يُضع أي محتوى عشوائي.");
+      lines.push(`سبب الرفض: ${String(res.error || "غير معروف").replace(/`/g, "'")}`);
+      if (Array.isArray(res.failedDetails)) {
+        for (const fd of res.failedDetails.slice(0, 8)) lines.push(`- ${fd}`);
+      }
     } else if (res.type === "none" || items.length === 0) {
       lines.push(`## ℹ️ لا توجد أخبار كرة قدم جديدة غير منشورة في هذه الجولة — البوت يواصل المراقبة تلقائياً في الجولة القادمة.`);
     } else {
@@ -610,6 +635,10 @@ function reportRunToGithub(res, dryRun) {
 
   // نُصدر تنبيهاً لكل خبر (حتى 10 لسقف GitHub للإشعارات) حتى يسهل قراءة العناوين من تفاصيل التشغيل
   const label = SUMMARY_TYPE_NAMES[res?.type] || res?.type || "أخبار";
+  if (res && !res.ok) {
+    const errSafe = String(res.error || "سبب غير معروف").replace(/[\r\n]+/g, " ").replace(/::/g, ": ").slice(0, 450);
+    console.log(`::warning title=سبب فشل الإرسال في تيليجرام::${errSafe}`);
+  }
   if (Array.isArray(res?.feedStats) && res.feedStats.length) {
     console.log(`::notice title=قراءة المصادر الآن::${res.feedStats.join(" • ")}`);
   }
@@ -628,8 +657,9 @@ if (invokedDirectly) {
       process.exit(res && res.ok ? 0 : 1);
     },
     (err) => {
-      const msg = String(err?.message || err || "خطأ غير معروف");
-      console.error(`❌ خطأ: ${msg}`.replace(/bot\d+:[A-Za-z0-9_-]+/g, "bot[مخفي]"));
+      const msg = String(err?.message || err || "خطأ غير معروف").replace(/bot\d+:[A-Za-z0-9_-]+/g, "bot[مخفي]");
+      console.error(`❌ خطأ: ${msg}`);
+      console.log(`::warning title=خطأ برمجي في البوت::${msg.replace(/[\r\n]+/g, " ").slice(0, 450)}`);
       process.exit(1);
     }
   );

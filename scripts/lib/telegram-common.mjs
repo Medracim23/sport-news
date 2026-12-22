@@ -867,6 +867,7 @@ export async function publishPost(post, { chatId, dryRun = false } = {}) {
     return { ok: true, method: "dry-run", previewMode: post.imageUrl ? "photo (معاينة)" : "text (معاينة)" };
   }
 
+  let lastPhotoError = "";
   if (post.imageUrl && stripHtmlToPlain(post.caption).length <= 1024) {
     const photoRes = await telegramApi("sendPhoto", {
       chat_id: targetChat,
@@ -875,17 +876,17 @@ export async function publishPost(post, { chatId, dryRun = false } = {}) {
       parse_mode: "HTML",
     });
     if (photoRes.ok) return { ok: true, method: "sendPhoto", messageId: photoRes.data?.message_id };
-    console.log(`ℹ️ تعذّر إرسال الصورة (${photoRes.description}) — سيتم إرسال المنشور كنص مرتب بدلاً منها.`);
+    lastPhotoError = photoRes.description || "";
+    console.log(`ℹ️ تعذّر إرسال الصورة (${lastPhotoError}) — سيتم إرسال المنشور كنص مرتب بدلاً منها.`);
   }
 
-  // حماية طول رسالة النص (حد تيليجرام 4096 حرفاً بعد تفسير الوسوم) دون كسر الوسوم: نقصّ النص الخام فقط إن زاد فعلياً
-  const safeText =
-    stripHtmlToPlain(post.text).length <= 3900
-      ? post.text
-      : escapeHtml(stripHtmlToPlain(post.text).slice(0, 3700));
-
+  // حماية طول رسالة النص (حد تيليجرام 4096 حرفاً بعد تفسير الوسوم) دون كسر الوسوم
+  const plainBody = stripHtmlToPlain(post.text);
+  const safeText = plainBody.length <= 3900 ? post.text : escapeHtml(plainBody.slice(0, 3700));
   const showPreview = !post.disablePreview || Boolean(post.imageUrl);
-  const msgPayload = {
+
+  // المستوى 1 من النص: منسّق مع معاينة رابط كبيرة (صورة og:image الحقيقية للخبر)
+  const primaryMsg = {
     chat_id: targetChat,
     text: safeText,
     parse_mode: "HTML",
@@ -893,17 +894,34 @@ export async function publishPost(post, { chatId, dryRun = false } = {}) {
       ? { is_disabled: false, prefer_large_media: true, show_above_text: true }
       : { is_disabled: true },
   };
-  let msgRes = await telegramApi("sendMessage", msgPayload);
-  // احتياط في حال رفض خيار معاينة الرابط لسبب توافق قديم
-  if (!msgRes.ok && /link_preview|parse/i.test(msgRes.description)) {
+  let msgRes = await telegramApi("sendMessage", primaryMsg);
+
+  // المستوى 2: نص منسق دون معاينة روابط نهائياً (إن رفض خيار المعاينة أو بطاقة الرابط)
+  if (!msgRes.ok) {
     msgRes = await telegramApi("sendMessage", {
       chat_id: targetChat,
       text: safeText,
       parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
     });
   }
+
+  // المستوى 3: نص عادي خالص بلا parse_mode (ضمان نجاح الرسالة حتى لو تعثر رابط أو وسم)
   if (!msgRes.ok) {
-    return { ok: false, description: msgRes.description || "فشل غير معروف في sendMessage" };
+    msgRes = await telegramApi("sendMessage", {
+      chat_id: targetChat,
+      text: plainBody.slice(0, 3800),
+      link_preview_options: { is_disabled: true },
+    });
+  }
+
+  if (!msgRes.ok) {
+    const d = msgRes.description || "فشل غير معروف في sendMessage";
+    return {
+      ok: false,
+      description: lastPhotoError ? `sendPhoto: ${lastPhotoError.slice(0, 120)} | sendMessage: ${d}` : d,
+      status: msgRes.status || 0,
+    };
   }
   return { ok: true, method: "sendMessage", messageId: msgRes.data?.message_id };
 }
