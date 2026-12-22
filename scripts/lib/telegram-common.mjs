@@ -590,7 +590,9 @@ export function classifyFootballItem(item) {
     return { ok: false, score: 0, bucket: "", scope: "world", reason: "seo-schedule-page" };
   }
 
-  const hasStrongFootball = HARD_FOOTBALL_RE.test(full);
+  // «بوسليماني» (مثل وزير الاتصال محمد بوسليماني) ليست اللاعب «سليماني» — منع التطابق الفرعي الخاطئ
+  const footballText = full.replace(/بوسليماني/g, " ");
+  const hasStrongFootball = HARD_FOOTBALL_RE.test(footballText);
   if (NON_FOOTBALL_SPORT_RE.test(title) && !/كرة القدم/.test(full) && !LOCAL_ALGERIA_RE.test(full)) {
     return { ok: false, score: 0, bucket: "", scope: "world", reason: "other-sport" };
   }

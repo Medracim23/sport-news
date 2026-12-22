@@ -137,6 +137,9 @@ jobs:
 
             # حفظ الذاكرة فوراً في فرع bot-state لتستخدمها الجولات التالية والتشغيل اليدوي
             timeout 65s node scripts/sync-bot-state.mjs push .cache/telegram-state.json || true
+
+            # تنظيف انتقائي لأي رسالة رابط «هاي كورة» قديمة (hihi2.com) يبثّها بوت/كرون خارجي قديم كل ساعة (لا يلمس أي خبر منشور من محركنا)
+            timeout 35s node scripts/clean-legacy-stubs.mjs || true
           done
 
           echo "انتهت جولات هذه الوصلة بعد $(( $(date +%s) - START_TS )) ثانية." >> "$GITHUB_STEP_SUMMARY"

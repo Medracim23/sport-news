@@ -61,6 +61,7 @@ import {
 
 import { parseNotifyArgs } from "./telegram-notify.mjs";
 import { hasActiveOtherRun, runHeartbeatGuard } from "./heartbeat-guard.mjs";
+import { findLegacyStubIds } from "./clean-legacy-stubs.mjs";
 
 let passed = 0;
 function test(name, fn) {
@@ -1533,6 +1534,52 @@ await test("حارس وصلة النبضات الواحدة يميّز بدقة 
     if (prevOut === undefined) delete process.env.GITHUB_OUTPUT;
     else process.env.GITHUB_OUTPUT = prevOut;
   }
+});
+
+await test("فلاتر منع التطابق الخاطئ: «بوسليماني» وزير الاتصال لا تُقبل بأنها «سليماني»، وأخبار الوفيات والتعازي والوزارات لا تنزل في القناة", () => {
+  const now = Date.now();
+  const raw = [
+    {
+      title: "بالصور.. سيدي السعيد وبوسليماني يحضران حفل توزيع جوائز المسابقة الوطنية للصحافة البيئية",
+      link: "https://www.ennaharonline.com/abc/minister-env",
+      canonicalLink: "https://www.ennaharonline.com/abc/minister-env",
+      feedUrl: "https://www.ennaharonline.com/feed/",
+      sourceName: "النهار أونلاين",
+      summary: "حضر وزير الاتصال محمد بوسليماني حفل توزيع جوائز المسابقة الوطنية للصحافة البيئية.",
+      timestamp: now - 30 * 60 * 1000,
+    },
+    {
+      title: "أندية البطولة المحترفة تعزّي في وفاة أحد مناصري مولودية الجزائر",
+      link: "https://www.echoroukonline.com/xyz/condolence",
+      canonicalLink: "https://www.echoroukonline.com/xyz/condolence",
+      feedUrl: "https://www.echoroukonline.com/feed/",
+      sourceName: "الشروق أونلاين",
+      summary: "توالت رسائل التعزية عقب الحادث.",
+      timestamp: now - 20 * 60 * 1000,
+    },
+    {
+      title: "إسلام سليماني يقود الهجوم ويسجل هدف الفوز لفريقه في الدوري",
+      link: "https://www.kooora.com/slimani-goal-real",
+      canonicalLink: "https://www.kooora.com/slimani-goal-real",
+      feedUrl: "https://feeds.footballco.com/kooora/feed/6p5bsxot7te8yick",
+      sourceName: "كووورة",
+      summary: "هدف قاتل في الدقيقة 90 لمهاجم المنتخب الوطني إسلام سليماني.",
+      timestamp: now - 15 * 60 * 1000,
+    },
+  ];
+  const eligible = getEligibleNews(raw, defaultState(), now);
+  assert.equal(eligible.length, 1, "يُرفض خبر وزير الاتصال وخبر التعازي ويمرّ فقط خبر كرة القدم الحقيقي");
+  assert.ok(eligible[0].link.includes("slimani-goal-real"));
+});
+
+await test("منظّف روابط «هاي كورة» القديمة يستهدف فقط الرسائل ذات الروابط الخارجية hihi2.com ولا يلمس أي خبر من أخبارنا", () => {
+  const sampleHtml = [
+    'data-post="SportNews2300/230"><div class="tgme_widget_message_text">⚽ أخبار كرة القدم 🔗 اقرأ الخبر كاملاً 📰 المصدر: هاي كورة <a href="https://hihi2.com/2026/12/22/p123.html">https://hihi2.com/2026/12/22/p123.html</a></div>',
+    'data-post="SportNews2300/231"><div class="tgme_widget_message_text">خبر كامل متننا النظيف داخل القناة بلا أي رابط ولا كلمة مصدر.</div>',
+    'data-post="SportNews2300/232"><div class="tgme_widget_message_text">ذكر الخبر عبارة هاي كورة فقط كاسم صحيفة دون أي رابط hihi2 في الرسالة.</div>',
+    'data-post="SportNews2300/233"><div class="tgme_widget_message_text"><a href="https://www.kooora.com">رابط كووورة فقط بدون هاي كورة ولا قالب المصدر</a></div>',
+  ].join('</div><div class="tgme_widget_message" ');
+  assert.deepEqual(findLegacyStubIds(sampleHtml), [230], "لا يُحذف إلا بلوك رسالة الروابط الخارجية hihi2.com بالقالب القديم وحده");
 });
 
 fs.rmSync(tmpRoot, { recursive: true, force: true });
