@@ -1,0 +1,46 @@
+name: قراءة بنية بطاقة الكاتب في كووورة (مؤقت للقراءة فقط)
+
+on:
+  push:
+    branches:
+      - arena/bd0e31f0-sport-news
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: فحص وسوم بطاقة الكاتب
+        run: |
+          node --input-type=module <<'EOF'
+          const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+          const rss = await (await fetch("https://feeds.footballco.com/kooora/feed/6p5bsxot7te8yick", { headers: { "User-Agent": UA } })).text();
+          const links = [...rss.matchAll(/<link>\s*(?:<!\[CDATA\[)?(https?:\/\/[^\]<>\s]+)(?:\]\]>)?\s*<\/link>/g)].map(m => m[1]);
+          const uniq = [...new Set(links)].filter(u => !u.includes("feed") || u.includes("/20"));
+          console.log(`::notice title=روابط RSS::${uniq.slice(0, 4).join(" | ")}`);
+          let n = 0;
+          for (const u of uniq.slice(0, 6)) {
+            if (n >= 2) break;
+            try {
+              const r = await fetch(u, { headers: { "User-Agent": UA, "Accept-Language": "ar" }, redirect: "follow" });
+              if (!r.ok) continue;
+              const html = await r.text();
+              const clean = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ");
+              const idx = clean.indexOf("تمثل الصحافة") >= 0 ? clean.indexOf("تمثل الصحافة") : clean.search(/حساباتي على منصات/);
+              if (idx < 0) continue;
+              n++;
+              const before = clean.slice(Math.max(0, idx - 1400), idx + 120).replace(/\s+/g, " ");
+              const artCount = (clean.match(/<article\b/gi) || []).length;
+              console.log(`::notice title=HTML قبل بطاقة الكاتب (صفحة ${n} | article=${artCount} | status=${r.status})::${u} => ${before.slice(0, 1550)}`);
+              // أيضا وسوم الفقرات الأولى الحقيقية حول متن الخبر
+              const artFirst = clean.indexOf("<article");
+              console.log(`::notice title=بداية article في الصفحة ${n}::${clean.slice(artFirst, artFirst + 1300).replace(/\s+/g, " ")}`);
+            } catch (e) {
+              console.log(`::notice title=خطأ قراءة::${String(e.message).slice(0, 150)}`);
+            }
+          }
+          if (n === 0) console.log("::notice title=لم نجد تمثل الصحافة::" + uniq.slice(0, 6).join(" | "));
+          EOF
