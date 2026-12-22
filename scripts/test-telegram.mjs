@@ -467,8 +467,12 @@ await test("محاكاة كاملة: دفعة أخبار عالمية متواص
 
   const calls = [];
   let simulatePhotoFail = false;
+  let simulateMembershipBlock = false;
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
+    if (simulateMembershipBlock) {
+      return { ok: false, status: 403, json: async () => ({ ok: false, description: "Forbidden: bot is not a member of the channel chat" }) };
+    }
     const body = JSON.parse(String(init?.body || "{}"));
     calls.push({ url: String(url), method: String(url).split("/").pop(), body });
     if (simulatePhotoFail && String(url).endsWith("/sendPhoto")) {
@@ -569,6 +573,27 @@ await test("محاكاة كاملة: دفعة أخبار عالمية متواص
     fs.writeFileSync(path.join(fixtureDir, "feed-3.xml"), "<html><body>403 Forbidden Challenge</body></html>", "utf8");
     const fetched = await fetchAllRssItems(RSS_SOURCES, { fixtureDir });
     assert.ok(fetched.length > 0, "حتى عند تعطّل أحد المصادر يستمر عمل المصادر الأخرى");
+
+    // 8) إن أُزيل البوت من القناة مؤقتاً، لا تسجّل الأخبار غير المرسلة في الذاكرة ولا تتوقف الجدولة
+    simulateMembershipBlock = true;
+    const freshForBlocked = dryTitles.slice(0, 3).map((t, i) => ({
+      title: `مباراة عالمية ${t} رقم ${i}`,
+      summary: t,
+      link: `https://example-world.test/blocked-${i}`,
+      canonicalLink: `https://example-world.test/blocked-${i}`,
+      sourceName: "كووورة",
+      sourceKind: "football",
+      timestamp: NOW + 8 * 3600000,
+    }));
+    const rBlocked = await runAutopost({ mode: "auto", maxNews: 3, newsGapMs: 0, nowMs: NOW + 9 * 3600000, stateFile, rssItems: freshForBlocked });
+    simulateMembershipBlock = false;
+    assert.equal(rBlocked.ok, true, "المهمة تبقى ناجحة بهدوء ولا تُظهر X أحمر مخيف");
+    assert.equal(rBlocked.type, "none");
+    assert.ok(rBlocked.blockedReason.includes("not a member"), "يحفظ سبب الحظر مؤقتاً للتنبيه");
+    const stAfterBlocked = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+    for (const it of freshForBlocked) {
+      assert.ok(!stAfterBlocked.sentNews[it.canonicalLink], "الخبر غير المرسل لا يُحفظ في الذاكرة ليُنشر بمجرد عودة البوت للإشراف!");
+    }
 
     process.env.TELEGRAM_BOT_TOKEN = baseToken || "";
   } finally {
