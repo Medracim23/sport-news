@@ -111,6 +111,9 @@ export function cleanSummary(descriptionRaw, contentEncodedRaw = "", maxChars = 
     if (fromContent.length > candidate.length) candidate = fromContent;
   }
 
+  // إزالة روابط "اقرأ أيضاً" وصناديق المنتدى التي تُحقن داخل محتوى بعض المواقع (مثل كووورة)
+  candidate = candidate.split(/اقرأ\s+أيضا|اقرأ\s+أيضاً|ناقش الموضوعات|تتبع أحدث أخبار/i)[0].trim();
+
   if (!candidate) return "";
 
   // نفضّل القطع عند نهاية جملة (نقطة أو علامة تعجب أو استفهام)
@@ -258,7 +261,15 @@ export function canonicalizeUrl(rawUrl) {
     const u = new URL(String(rawUrl || "").trim().replace(/&amp;/g, "&"));
     const toDelete = [];
     for (const k of u.searchParams.keys()) {
-      if (/^utm_/i.test(k) || k === "fbclid" || k === "at_medium" || k === "at_campaign") {
+      if (
+        /^utm_/i.test(k) ||
+        k === "fbclid" ||
+        k === "gclid" ||
+        k === "traffic_source" ||
+        /^at_/i.test(k) ||
+        /^cmp/i.test(k) ||
+        /^spm/i.test(k)
+      ) {
         toDelete.push(k);
       }
     }
@@ -272,6 +283,13 @@ export function canonicalizeUrl(rawUrl) {
   }
 }
 
+/**
+ * رابط نظيف بالترميز القياسي المعتمد من تيليجرام (يحذف روابط التتبع الطويلة utm وfbclid وtraffic_source ويُبقي المسار آمنًا).
+ */
+export function cleanArticleUrl(rawUrl) {
+  return canonicalizeUrl(rawUrl);
+}
+
 function isPlausibleImageUrl(rawUrl) {
   if (!rawUrl) return false;
   let clean = decodeEntities(String(rawUrl).trim());
@@ -282,6 +300,8 @@ function isPlausibleImageUrl(rawUrl) {
   try {
     const u = new URL(clean);
     const lower = (u.pathname + u.search).toLowerCase();
+    if (u.pathname.toLowerCase().endsWith(".svg") || u.pathname.toLowerCase().endsWith(".ico")) return false; // تيليجرام لا يرسل SVG كصورة
+    if (/logo|favicon|site-icon/i.test(u.pathname)) return false; // لا نضع شعار الجريدة مكان صورة المباراة! (صورة الموقع تأتي من معاينة الرابط أوصورة media)
     if (lower.endsWith(".gif")) return false; // GIF متحرك لا يصلح كصورة sendPhoto عادية
     if (/(?:gravatar|avatar|profile_images|emoji|mail\.google|sprite|placeholder|blank\.gif|spacer)/i.test(lower)) {
       return false;
@@ -394,11 +414,20 @@ export function parseRssFeed(xml, defaultSourceName = "المصدر الرياض
 
     if (!title || !link) continue;
 
+    const cleanLink = cleanArticleUrl(link);
+    const catTags = b.match(/<category\b[^>]*>[\s\S]*?<\/category>/gi) || [];
+    const categories = catTags
+      .map((t) => stripHtmlToPlain(readTag(t, "category") || t.replace(/<\/?category[^>]*>/gi, "")))
+      .map((c) => c.trim())
+      .filter(Boolean)
+      .slice(0, 12);
+
     items.push({
       guid,
       title,
-      link,
-      canonicalLink: canonicalizeUrl(link),
+      link: cleanLink,
+      canonicalLink: canonicalizeUrl(cleanLink),
+      categories,
       summary: cleanSummary(descriptionRaw, contentEncodedRaw, 520),
       imageUrl: extractImageFromItem(b, descriptionRaw, contentEncodedRaw),
       pubDate,
@@ -415,34 +444,66 @@ function escapeRe(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const PHRASE_WORD_SEP = "[\\s\"'«»\\-–—]+";
+
 function listToRegex(list) {
-  return new RegExp("(?:" + list.map(escapeRe).join("|") + ")", "i");
+  const parts = list.map((phrase) =>
+    String(phrase).trim().split(/\s+/).map(escapeRe).join(PHRASE_WORD_SEP)
+  );
+  return new RegExp("(?:" + parts.join("|") + ")", "i");
 }
 
-// تعابير لا تعني إلا كرة القدم (لا كرة اليد ولا السلة)
+// تعابير لا تعني إلا كرة القدم (لا كرة اليد ولا السلة ولا الرياضيات)
 export const HARD_FOOTBALL_RE = listToRegex([
-  "كرة القدم", "كرة قدم", "الفيفا", "فيفا",
+  // مفاهيم وبطولات كرة القدم الأساسية
+  "كرة القدم", "كرة قدم", "الفيفا", "فيفا", "اليويفا", "يويفا", "الكاف",
+  "دوري أبطال أوروبا", "دوري الأبطال", "أبطال أوروبا", "دوري أبطال أفريقيا", "دوري أبطال آسيا", "الشامبيونز",
+  "يوروبا ليغ", "الدوري الأوروبي", "دوري المؤتمر الأوروبي", "مؤتمر أوروبا",
+  "كأس أمم أفريقيا", "أمم أفريقيا", "كأس العالم", "مونديال", "كأس القارات", "كأس الكونفيدرالية",
+  "الكونفيدرالية الأفريقية", "الكونفدرالية", "كوبا أمريكا", "كأس كوبا",
+  "الكرة الذهبية", "الميركاتو", "سوق الانتقالات", "الميرينغي", "البلوغرانا",
+  // الدوريات الكبرى والعربية والأفريقية
   "الرابطة الأولى", "الرابطة المحترفة", "رابطة المحترفة", "الرابطة الجزائرية", "الدوري الجزائري", "موبيليس",
-  "دوري أبطال أوروبا", "دوري أبطال أفريقيا", "دوري الأبطال",
-  "كأس أمم أفريقيا", "أمم أفريقيا", "كأس العالم", "مونديال", "كأس القارات", "كأس الكونفيدرالية", "الكونفيدرالية الأفريقية",
-  "الدوري الإنجليزي", "الدوري الإسباني", "الدوري الإيطالي", "الدوري الفرنسي", "الدوري الألماني",
-  "الدوري الهولندي", "الدوري البرتغالي", "الدوري التركي",
-  "البريميرليغ", "الكالتشيو", "البوندسليغا",
+  "الدوري الإنجليزي", "دوري إنجلترا", "البريميرليغ", "الدوري الإسباني", "دوري إسبانيا", "الليغا", "الليجا",
+  "الدوري الإيطالي", "دوري إيطاليا", "الكالتشيو", "السيري آ",
+  "الدوري الألماني", "دوري ألمانيا", "البوندسليغا", "الدوري الفرنسي", "دوري فرنسا",
+  "الدوري السعودي", "دوري روشن", "الدوري المصري", "الدوري المغربي", "البطولة الاحترافية المغربية", "الدوري التونسي",
+  "الدوري الإماراتي", "الدوري القطري", "الدوري العراقي", "الدوري التركي", "الدوري البرتغالي", "الدوري الهولندي",
+  "الدوري البرازيلي", "الدوري الأرجنتيني", "الدوري البلجيكي", "كأس ملك إسبانيا", "كأس فرنسا", "كأس إيطاليا", "كأس الاتحاد الإنجليزي",
+  "كأس السوبر الإسباني", "السوبر الإسباني", "السوبر الإيطالي", "السوبر الفرنسي", "السوبر السعودي",
   // أندية الرابطة الجزائرية بأسمائها الواضحة
   "مولودية الجزائر", "مولودية وهران", "المولودية", "مولودية",
   "اتحاد الجزائر", "اتحاد بسكرة", "اتحاد خنشلة", "اتحاد عنابة", "اتحاد بلعباس", "اتحاد سوق أهراس",
   "شبيبة القبائل", "شبيبة الساورة", "شباب بلوزداد", "شباب قسنطينة", "شباب باتنة",
-  "شباب عين تموشنت", "شباب عين مليلة", "وفاق سطيف", "أولمبيك أقبو", "أولمبيك المدية",
-  "بارادو", "الترجي الرياضي",
-  // نجوم المنتخب الجزائري (أحرف مميزة لا تلتبس بغيرها)
-  "محرز", "آيت نوري", "ايت نوري", "أيت نوري", "سليماني", "إسلام سليماني",
+  "شباب عين تموشنت", "شباب عين مليلة", "وفاق سطيف", "أولمبيك أقبو", "أولمبيك المدية", "بارادو",
+  // أندية أفريقية وعربية كبرى
+  "الترجي الرياضي", "الترجي", "بيراميدز", "الزمالك", "الأهلي المصري", "الهلال السعودي", "الهلال يكتسح", "النصر السعودي",
+  "النادي الأفريقي", "الإفريقي التونسي", "ماميلودي صنداونز", "صنداونز", "الرجاء الرياضي", "الوداد الرياضي", "الوداد المغربي",
+  // أندية إسبانيا
+  "ريال مدريد", "برشلونة", "أتلتيكو مدريد", "أتليتيكو مدريد", "أتلتيكو", "أتليتك بيلباو", "أتلتيك بيلباو", "بيلباو",
+  "ديبورتيفو لاكورونيا", "ديبورتيفو", "ريال بيتيس", "ريال سوسيداد", "سوسيداد", "إشبيلية", "إسبانيول", "فياريال", "فالنسيا",
+  // أندية إنجلترا
+  "مانشستر سيتي", "مانشستر يونايتد", "مانشستر يونيتد", "ليفربول", "أرسنال", "آرسنال", "تشيلسي", "توتنهام",
+  "نيوكاسل", "أستون فيلا", "برايتون", "وست هام", "إيفرتون", "نوتنغهام فورست", "نوتنغهام", "فولهام", "كريستال بالاس",
+  "بورنموث", "بيرنلي", "وولفرهامبتون", "المدفعجية", "الشياطين الحمر",
+  // أندية إيطاليا وألمانيا وفرنسا
+  "يوفنتوس", "جوفنتوس", "إنتر ميلان", "انتر ميلان", "نادي ميلان", "فريق ميلان", "ميلان يخسر", "ميلان يفوز", "نابولي",
+  "نادي روما", "فريق روما", "روما يفوز", "روما في", "لاتسيو", "أتالانتا", "فيورنتينا", "تورينو", "السيدة العجوز",
+  "بايرن ميونخ", "بايرن", "دورتموند", "بوروسيا", "لايبزيغ", "ليفركوزن", "شتوتغارت", "البافاري",
+  "باريس سان جيرمان", "باريس سان جرمان", "سان جيرمان", "أولمبيك مارسيليا", "مارسيليا", "موناكو",
+  // نجوم كرة القدم العالميون والجزائريون
+  "محرز", "آيت نوري", "ايت نوري", "أيت نوري", "سليماني", "إسلام سليماني", "الخضر",
   "عمورة", "غويري", "بن سبعيني", "بن رحمة", "بونجاح", "بغداد بونجاح", "بن طالب", "فغولي",
-  // أندية كبرى يتابعها الجمهور الجزائري بالاسم
-  "ريال مدريد", "برشلونة", "باريس سان جيرمان", "باريس سان جرمان",
-  "مانشستر سيتي", "مانشستر يونايتد", "ليفربول", "أرسنال", "تشيلسي",
-  "بايرن ميونخ", "دورتموند", "يوفنتوس", "جوفنتوس", "أتلتيكو مدريد", "بنفيكا", "بورتو",
-  // تعابير ملعبية خاصة بكرة القدم
-  "حارس مرمى", "ركلة جزاء", "ركلات جزاء", "ضربة جزاء", "بطاقة حمراء",
+  "مبابي", "هالاند", "فينيسيوس", "بيلينغهام", "لامين يامال", "محمد صلاح", "رونالدو", "ميسي", "نيمار",
+  "بنزيما", "مودريتش", "رافينيا", "مرموش", "مورينيو", "أنشيلوتي", "غوارديولا", "زيدان", "دي لا فوينتي",
+  "دي بروين", "أراوخو", "إندريك", "اندريك",
+  // تعابير ملعبية ونتائج خاصة بكرة القدم
+  "حارس مرمى", "حارس المرمى", "ركلة جزاء", "ركلات جزاء", "ضربة جزاء", "ضربات الجزاء", "ركلات الترجيح", "بطاقة حمراء",
+  "بثنائية", "بثلاثية", "برباعية", "بخماسية", "تسجيل هدف", "أهداف المباراة", "الهداف",
+  "دوري إنجليزي", "دوري إسباني", "دوري إيطالي", "دوري ألماني", "دوري فرنسي",
+  "روشن", "السوبر", "طرابزون", "غلطة سراي", "غالاتاسراي", "فنربخشة", "فناربخشة", "بشيكتاش",
+  "أتليتكو مدريد", "نابولي", "لاتسيو", "روما يفوز", "أتالانتا", "سوسيداد", "رافينيا", "مبابي",
+  "كوبا ليبرتادوريس", "ليبرتادوريس", "تصفيات كأس العالم", "الماتش", "المنتخب المغربي", "المنتخب المصري",
 ]);
 
 export const LOCAL_ALGERIA_RE = listToRegex([
@@ -464,14 +525,18 @@ export const CAF_RE = listToRegex([
 
 const NON_FOOTBALL_SPORT_RE = listToRegex([
   "كرة اليد", "كرة السلة", "كرة الطائرة", "الملاكمة", "الملاكم", "المصارعة", "المصارع",
-  "الجودو", "التايكوندو", "الكاراتيه", "ألعاب القوى", "سباق الدراجات", "الفورمولا 1", "الفورمولا وان",
+  "الجودو", "التايكوندو", "الكاراتيه", "ألعاب القوى", "سباق الدراجات", "الفورمولا 1", "الفورمولا وان", "فورمولا",
+  "ضربة قاضية", "ضربات قاضية", "بي إف إل", "يو إف سي", "UFC", "نزال الملاكمة", "كرة المضرب", "السباحة",
 ]);
 
-// مواضيع مؤلمة أو جنائية لا نريدها في منشورات آلية مختلطة بالتمرين والتحليل
+// مواضيع مؤلمة أو جنائية أو بيروقراطية لا نريدها في قناة أخبار الكرة
 const HARD_EXCLUDE_RE = listToRegex([
   "حادث سير", "حادث مرور", "حادث تصادم", "حادث انقلاب", "انقلاب حافلة",
-  "ترويج المخدرات", "تجارة المخدرات", "مكافحة المخدرات",
+  "ترويج المخدرات", "تجارة المخدرات", "مكافحة المخدرات", "حبوب منومة",
   "اغتيال", "تفجير انتحاري", "مجلس الأمن الدولي",
+  "مخطط أمني", "مخططاً أمنياً", "إجراءات أمنية خاصة", "لصوص يقتحمون منزل", "سرقة منزل لاعب",
+  "غزة", "غزّة", "فلسطين", "إسرائيل", "اسرائيل", "أوكرانيا", "اوكرانيا", "حزب الله", "حركة حماس",
+  "الحوثيين", "الكرملين", "البيت الأبيض", "النووي", "وفاة مشجع", "مصرع مشجع", "مصرع اللاعب",
 ]);
 
 export function isArabicTitle(title) {
@@ -481,57 +546,110 @@ export function isArabicTitle(title) {
   return arabicChars >= 8 && arabicChars / totalLetters >= 0.62;
 }
 
+const WORLD_CLUBS_LEAGUES_RE = listToRegex([
+  "ريال مدريد", "برشلونة", "أتلتيكو مدريد", "أتليتيكو مدريد", "أتليتيكو", "مانشستر سيتي", "مانشستر يونايتد",
+  "مانشستر يونيتد", "ليفربول", "أرسنال", "آرسنال", "تشيلسي", "توتنهام", "نيوكاسل", "أستون فيلا", "فينيسيوس",
+  "يوفنتوس", "جوفنتوس", "إنتر ميلان", "انتر ميلان", "بايرن ميونخ", "بايرن", "دورتموند", "بوروسيا", "غلطة سراي",
+  "باريس سان جيرمان", "باريس سان جرمان", "سان جيرمان", "مارسيليا", "موناكو", "نابولي", "طرابزون",
+  "دوري أبطال أوروبا", "دوري الأبطال", "أبطال أوروبا", "الدوري الإنجليزي", "دوري إنجلترا", "البريميرليغ",
+  "الدوري الإسباني", "دوري إسبانيا", "الليغا", "الليجا", "الدوري الإيطالي", "دوري إيطاليا", "الكالتشيو",
+  "الدوري الألماني", "دوري ألمانيا", "البوندسليغا", "الدوري الفرنسي", "دوري فرنسا", "يوروبا ليغ", "الدوري الأوروبي",
+  "الدوري التركي", "الدوري البرتغالي", "الدوري الهولندي", "الدوري السعودي", "دوري روشن", "روشن", "السوبر",
+  "بثنائية", "بثلاثية", "برباعية", "بخماسية", "ثنائية", "ثلاثية",
+  "مبابي", "هالاند", "بيلينغهام", "لامين يامال", "محمد صلاح", "رونالدو", "ميسي", "نيمار", "بنزيما",
+  "مرموش", "الميركاتو", "سوق الانتقالات", "الكرة الذهبية", "كأس العالم", "مونديال", "فيفا", "الفيفا",
+]);
+
+const MATCH_RESULT_WORDS_RE = listToRegex([
+  "فاز", "فازت", "يفوز", "فوز", "هزم", "يهزم", "سقط", "يسقط", "تعادل", "تعادلا", "سحق", "يسحق",
+  "اكتسح", "يكتسح", "انتصر", "ينتصر", "بثنائية", "بثلاثية", "برباعية", "بخماسية", "ثنائية", "ركلات الترجيح",
+  "يتأهل", "تأهل", "تأهلان", "يصعد",
+]);
+
+const TRANSFER_WORDS_RE = listToRegex([
+  "الميركاتو", "سوق الانتقالات", "صفقة", "صفقات", "ينتقل", "ينضم إلى", "يعاقد", "تعاقد", "يتعاقد", "يعود إلى",
+]);
+
 /**
- * يتحقق هل الخبر كرة قدم فعلاً ويمنحه درجة أولوية (الأعلى = أولوية أكبر للقناة الجزائرية).
+ * يتحقق هل الخبر كرة قدم فعلاً ويمنحه درجة أولوية: الكرة العالمية ونتائج المباريات والميركاتو في المقدمة دائماً!
  */
 export function classifyFootballItem(item) {
   const title = item.title || "";
   const summary = item.summary || "";
+  const categoriesText = Array.isArray(item.categories) ? item.categories.join(" ") : "";
   const titleText = title;
-  const full = `${title} ${summary}`;
+  const full = `${title} ${summary} ${categoriesText}`;
 
   if (!isArabicTitle(title)) {
-    return { ok: false, score: 0, bucket: "", reason: "non-arabic-title" };
+    return { ok: false, score: 0, bucket: "", scope: "world", reason: "non-arabic-title" };
   }
   if (HARD_EXCLUDE_RE.test(full)) {
-    return { ok: false, score: 0, bucket: "", reason: "excluded-topic" };
+    return { ok: false, score: 0, bucket: "", scope: "world", reason: "excluded-topic" };
+  }
+  if (/القنوات الناقلة|جدول مباريات/i.test(titleText)) {
+    return { ok: false, score: 0, bucket: "", scope: "world", reason: "seo-schedule-page" };
   }
 
   const hasStrongFootball = HARD_FOOTBALL_RE.test(full);
   if (NON_FOOTBALL_SPORT_RE.test(title) && !/كرة القدم/.test(full) && !LOCAL_ALGERIA_RE.test(full)) {
-    return { ok: false, score: 0, bucket: "", reason: "other-sport" };
+    return { ok: false, score: 0, bucket: "", scope: "world", reason: "other-sport" };
   }
   if (!hasStrongFootball) {
-    return { ok: false, score: 0, bucket: "", reason: "not-football" };
+    return { ok: false, score: 0, bucket: "", scope: "world", reason: "not-football" };
   }
 
-  let score = 20;
-  let bucket = "world";
   const titleLocal = LOCAL_ALGERIA_RE.test(titleText);
   const bodyLocal = LOCAL_ALGERIA_RE.test(full);
   const titleStar = ALGERIA_TEAM_OR_STAR_RE.test(titleText);
-  const bodyStar = ALGERIA_TEAM_OR_STAR_RE.test(full);
+  const isNationalTeam = /منتخب الجزائر|المنتخب الجزائري/.test(title);
   const titleCaf = CAF_RE.test(titleText);
-  const bodyCaf = CAF_RE.test(full);
+  const titleWorld = WORLD_CLUBS_LEAGUES_RE.test(titleText);
+  const isResult = MATCH_RESULT_WORDS_RE.test(title) || /\b\d+\s*[-–:]\s*\d+\b/.test(title);
+  const isTransfer = TRANSFER_WORDS_RE.test(title);
 
-  if (titleLocal) {
-    score = 130;
-    bucket = "algeria-league";
-  } else if (titleStar || (bodyLocal && titleCaf)) {
-    score = 100;
-    bucket = "algeria-stars";
-  } else if (titleCaf) {
-    score = bodyStar ? 95 : 65;
-    bucket = "africa-caf";
-  } else if (bodyLocal) {
-    score = 55;
-    bucket = "algeria-summary";
-  } else {
-    score = 25;
+  let score = 90;
+  let bucket = "world-football";
+  let scope = "world";
+
+  if (titleWorld && !titleLocal) {
+    // قلب البوت الجديد: الكرة العالمية (نتائج 160، ميركاتو 150، باقي الأخبار العالمية 140)
+    score = 140;
     bucket = "world-football";
+    if (isResult) {
+      score = 160;
+      bucket = "world-results";
+    } else if (isTransfer) {
+      score = 150;
+      bucket = "world-transfer";
+    }
+    scope = "world";
+  } else if (titleStar && !isNationalTeam) {
+    // محرز وآيت نوري ونجومنا المحترفون في الأندية الأوروبية والسعودية (مشتركون بين العالمية والجزائرية)
+    score = 138;
+    if (isTransfer) score += 8;
+    bucket = "world-football";
+    scope = "world";
+  } else if (titleLocal || isNationalTeam) {
+    // الكرة الجزائرية مرتبطة بالتشكيلة، لكن لا تطغى على الكرة العالمية بعد الآن
+    score = isResult ? 118 : 108;
+    if (isNationalTeam) bucket = "algeria-stars";
+    else bucket = "algeria-league";
+    scope = "algeria";
+  } else if (titleCaf) {
+    score = isResult ? 118 : 112;
+    bucket = "africa-caf";
+    scope = "world";
+  } else if (bodyLocal) {
+    score = 85;
+    bucket = "algeria-summary";
+    scope = "algeria";
+  } else {
+    score = 95;
+    bucket = "world-football";
+    scope = "world";
   }
 
-  return { ok: true, score, bucket, reason: "ok" };
+  return { ok: true, score, bucket, scope, reason: "ok" };
 }
 
 /* ───────────────────────── 5) بصمة العنوان لمنع التكرار والأخبار المكررة ───────────────────────── */
@@ -591,23 +709,33 @@ export const CHANNEL_FOOTER = `📢 تابعنا وشارك مع أصدقائك:
  * caption = وضع صورة معه (بحد أقصى ~980 حرفاً)، text = وضع نص فقط.
  */
 export function composeNewsPost(item) {
-  const emoji = item.bucket === "algeria-league" ? "🇩🇿" : item.bucket === "africa-caf" ? "🏆" : "⚽";
+  const labels = {
+    "world-results": "⚽ نتائج مباريات الكرة العالمية",
+    "world-transfer": "🔄 سوق الانتقالات والميركاتو العالمي",
+    "world-football": "🌍 الكرة العالمية",
+    "africa-caf": "🏆 الكرة الأفريقية",
+    "algeria-league": "🇩🇿 الكرة الجزائرية",
+    "algeria-stars": "🌟 نجومنا والمنتخب",
+    "algeria-summary": "⚽ أخبار كروية",
+  };
+  const headerLine = labels[item.bucket] || "⚽ أخبار الكرة";
   const sourceEsc = escapeHtml(item.sourceName || "المصدر");
-  const urlEsc = escapeHtml(item.link);
+  const urlEsc = escapeHtml(cleanArticleUrl(item.link));
 
   const compose = (summaryBudget, titleBudget) => {
     const titleEsc = escapeHtml(truncateClean(item.title, titleBudget));
     const sum = summaryBudget > 0 ? cleanSummary(item.summary, "", summaryBudget) : "";
-    let text = `${emoji} <b>${titleEsc}</b>`;
+    let text = `${headerLine}\n\n<b>${titleEsc}</b>`;
     if (sum) text += `\n\n${escapeHtml(sum)}`;
     text += `\n\n📰 المصدر: ${sourceEsc} — <a href="${urlEsc}">اقرأ التفاصيل</a>`;
     text += `\n\n${CHANNEL_FOOTER}`;
     return text;
   };
 
-  let caption = compose(420, 190);
-  for (const [sb, tb] of [[330, 180], [240, 160], [160, 140], [90, 110], [0, 80], [0, 40]]) {
-    if (caption.length <= 985) break;
+  // تيليجرام يقيس حدّ 1024 حرفاً على النص المرئي بعد تفسير الوسوم (لا على طول رابط href الطويل!)
+  let caption = compose(400, 190);
+  for (const [sb, tb] of [[300, 175], [210, 155], [140, 130], [80, 105], [0, 80], [0, 40]]) {
+    if (stripHtmlToPlain(caption).length <= 980) break;
     caption = compose(sb, tb);
   }
 
@@ -615,7 +743,8 @@ export function composeNewsPost(item) {
     caption,
     imageUrl: item.imageUrl || "",
     text: caption,
-    disablePreview: true,
+    // عند وجود صورة مباشرة نرسلها بـsendPhoto؛ وعند عدم وجودها نرسل النص مع معاينة رابط كبيرة تُظهر صورة الخبر الأصلية (og:image)
+    disablePreview: Boolean(item.imageUrl),
   };
 }
 
@@ -738,7 +867,7 @@ export async function publishPost(post, { chatId, dryRun = false } = {}) {
     return { ok: true, method: "dry-run", previewMode: post.imageUrl ? "photo (معاينة)" : "text (معاينة)" };
   }
 
-  if (post.imageUrl && post.caption.length <= 1024) {
+  if (post.imageUrl && stripHtmlToPlain(post.caption).length <= 1024) {
     const photoRes = await telegramApi("sendPhoto", {
       chat_id: targetChat,
       photo: post.imageUrl,
@@ -749,14 +878,20 @@ export async function publishPost(post, { chatId, dryRun = false } = {}) {
     console.log(`ℹ️ تعذّر إرسال الصورة (${photoRes.description}) — سيتم إرسال المنشور كنص مرتب بدلاً منها.`);
   }
 
-  // حماية طول رسالة النص (حد تيليجرام 4096 حرفاً) دون كسر الوسوم: نرسل نسخة نصية نظيفة عند الضرورة القصوى
-  const safeText = post.text.length <= 3900 ? post.text : escapeHtml(stripHtmlToPlain(post.text).slice(0, 3700));
+  // حماية طول رسالة النص (حد تيليجرام 4096 حرفاً بعد تفسير الوسوم) دون كسر الوسوم: نقصّ النص الخام فقط إن زاد فعلياً
+  const safeText =
+    stripHtmlToPlain(post.text).length <= 3900
+      ? post.text
+      : escapeHtml(stripHtmlToPlain(post.text).slice(0, 3700));
 
+  const showPreview = !post.disablePreview || Boolean(post.imageUrl);
   const msgPayload = {
     chat_id: targetChat,
     text: safeText,
     parse_mode: "HTML",
-    link_preview_options: { is_disabled: Boolean(post.disablePreview) },
+    link_preview_options: showPreview
+      ? { is_disabled: false, prefer_large_media: true, show_above_text: true }
+      : { is_disabled: true },
   };
   let msgRes = await telegramApi("sendMessage", msgPayload);
   // احتياط في حال رفض خيار معاينة الرابط لسبب توافق قديم

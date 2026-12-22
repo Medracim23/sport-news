@@ -1,23 +1,21 @@
 name: النشر التلقائي الدائم لقناة Sport News
 
 # يعمل مجاناً تماماً على خوادم GitHub دون الحاجة لفتح الموقع أو الدردشة.
-# التوقيتات بالتوقيت العالمي UTC، وتعادل بالتوقيت الجزائري (UTC+1):
-#   08:00 UTC = الساعة 09:00 صباحاً بتوقيت الجزائر (أخبار الكرة الصباحية)
-#   16:00 UTC = الساعة 17:00 عصراً بتوقيت الجزائر   (تطوير المهارات والجول)
-#   20:00 UTC = الساعة 21:00 مساءً بتوقيت الجزائر   (مقالات موقع المدرج)
-# قد تتأخر الجدولة الدقيقة بضع دقائق في أوقات الذروة لأنها خدمة مجانية من GitHub.
+# النبضة الرئيسية: كل 20 دقيقة على مدار الساعة (72 دورة مراقبة في اليوم، ليلاً ونهاراً، بلا سقف يومي للأخبار الجديدة).
+# في كل دورة يفحص المصادر الكروية العربية المتخصصة وينشر كل خبر ونتيجة وميركاتو جديد غير منشور (بلا تكرار ولا اختلاق أخبار).
+# تنبيه: جدولة GitHub المجانية قد تتأخر من 5 إلى 20 دقيقة عن الموعد في أوقات الذروة، هذا طبيعي وليس عطلاً.
 
 on:
   schedule:
-    - cron: "0 8 * * *"
-    - cron: "0 16 * * *"
-    - cron: "0 20 * * *"
+    - cron: "*/20 * * * *"
+    # جدولة منفصلة مرة يومياً لمهمة الحفاظ على تفعيل الجدولة الشهرية حتى لا تضيع موارد الدورات الإخبارية
+    - cron: "17 3 * * *"
 
   # للتجربة الفورية بضغطة زر من تبويب Actions في GitHub:
   workflow_dispatch:
     inputs:
       mode:
-        description: "نوع المنشور (تلقائي يختار حسب ساعة الجزائر)"
+        description: "auto أو news = أخبار ونتائج الكرة العالمية • tip = مهارات اللاعب • article = مقال من الموقع"
         required: false
         default: "auto"
         type: choice
@@ -26,6 +24,11 @@ on:
           - news
           - tip
           - article
+      max_news:
+        description: "عدد الأخبار القصوى في الجولة اليدوية الواحدة (من 1 إلى 10، في الجدولة التلقائية حتى 5 أخبار جديدة كل 20 دقيقة)"
+        required: false
+        default: "4"
+        type: string
       article_slug:
         description: "اختياري: اسم مقال محدد من موقعك لإرساله الآن (مثال: usma-mca-algiers-derby-dec25-2026)"
         required: false
@@ -46,8 +49,9 @@ concurrency:
 
 jobs:
   publish:
+    if: github.event_name != 'schedule' || github.event.schedule == '*/20 * * * *'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
 
     steps:
       - name: جلب كود المشروع والمقالات
@@ -91,6 +95,7 @@ jobs:
           SITE_URL: ${{ vars.SITE_URL }}
           STATE_FILE: .cache/telegram-state.json
           MODE_INPUT: ${{ inputs.mode || 'auto' }}
+          MAX_NEWS_INPUT: ${{ inputs.max_news || '4' }}
           ARTICLE_INPUT: ${{ inputs.article_slug || '' }}
           DRY_INPUT: ${{ inputs.dry_run }}
           EVENT_NAME: ${{ github.event_name }}
@@ -98,10 +103,16 @@ jobs:
           mkdir -p .cache
           ARGS=()
           if [ "$EVENT_NAME" = "schedule" ]; then
-            # في الجدولة نحسب الساعة الحالية بتوقيت الجزائر داخل السكربت مباشرة
-            ARGS+=(--mode=auto)
+            # في الجدولة الدائمة (كل 20 دقيقة) ننشر دفعة الأخبار العالمية الجديدة فقط حتى 5 أخبار في الجولة
+            ARGS+=(--mode=auto --max-news=5)
           else
             ARGS+=(--mode="$MODE_INPUT")
+            if [ "$MODE_INPUT" != "tip" ] && [ "$MODE_INPUT" != "article" ] && [ -z "$ARTICLE_INPUT" ]; then
+              case "$MAX_NEWS_INPUT" in
+                ''|*[!0-9]*) ARGS+=(--max-news=4) ;;
+                *) ARGS+=(--max-news="$MAX_NEWS_INPUT") ;;
+              esac
+            fi
           fi
           if [ -n "$ARTICLE_INPUT" ]; then
             ARGS=(--article="$ARTICLE_INPUT")
@@ -111,8 +122,8 @@ jobs:
           fi
           node scripts/telegram-autopost.mjs "${ARGS[@]}"
 
-      - name: حفظ الذاكرة المحدّثة لتستخدمها الجدولة القادمة
-        if: success() && steps.check.outputs.ready == 'true' && steps.check.outputs.dry != 'true' && steps.run.conclusion == 'success'
+      - name: حفظ الذاكرة المحدّثة لتستخدمها الجدولة القادمة (حتى لو نجح جزء من الدفعة قبل خطأ طارئ)
+        if: always() && steps.check.outputs.ready == 'true' && steps.check.outputs.dry != 'true'
         uses: actions/cache/save@v4
         with:
           path: .cache/telegram-state.json
@@ -122,7 +133,7 @@ jobs:
   # تفحص مرة شهرياً تقريباً (بعد 40 يوماً من خمول main فقط) وتضيف سطراً في ملف غير متعلق بالمقالات مع [skip ci].
   # لا يؤثر أبداً على النشر إذا كان إرساله محظوراً (continue-on-error).
   keepalive:
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'schedule' && github.event.schedule == '17 3 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     continue-on-error: true
