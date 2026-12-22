@@ -13,7 +13,7 @@ on:
     # جدولة منفصلة مرة يومياً لمهمة الحفاظ على تفعيل الجدولة الشهرية حتى لا تضيع موارد الدورات الإخبارية
     - cron: "17 3 * * *"
 
-  # للتجربة الفورية بضغطة زر من تبويب Actions في GitHub:
+  # للنشر الفوري بضغطة زر من تبويب Actions في GitHub — ينشر مباشرة في القناة بلا أي خانة معاينة أو علامة صح:
   workflow_dispatch:
     inputs:
       mode:
@@ -27,20 +27,15 @@ on:
           - tip
           - article
       max_news:
-        description: "عدد الأخبار القصوى في الجولة (من 1 إلى 10، في الجدولة التلقائية حتى 4 أخبار كاملة كل 10 دقائق + المباريات المباشرة)"
+        description: "عدد الأخبار القصوى في الجولة (من 1 إلى 10، الافتراضي 4 أخبار كاملة المتن + المباريات المباشرة)"
         required: false
-        default: "3"
+        default: "4"
         type: string
       article_slug:
         description: "اختياري: اسم مقال محدد من موقعك لإرساله الآن (مثال: usma-mca-algiers-derby-dec25-2026)"
         required: false
         default: ""
         type: string
-      dry_run:
-        description: "وضع المعاينة الآمن (علامة صح = لا يرسل للقناة. لكي يرسل فعلاً في قناتك أزل علامة الصح ⬜)"
-        required: false
-        default: true
-        type: boolean
 
 permissions:
   contents: read
@@ -65,16 +60,9 @@ jobs:
         id: check
         env:
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          IS_DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         run: |
-          IS_DRY_LOWER=$(printf "%s" "$IS_DRY" | tr '[:upper:]' '[:lower:]')
-          echo "dry=$IS_DRY_LOWER" >> "$GITHUB_OUTPUT"
           if [ -n "$TG_TOKEN" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
-          elif [ "$IS_DRY_LOWER" = "true" ]; then
-            # المعاينة لا تتطلب توكن أصلاً — تساعدك على تجربة البوت بحرية!
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-            echo "وضع المعاينة مفعّل — لن يُرسل أي شيء إلى القناة."
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "::notice title=بانتظار إضافة توكن البوت::أضف سر TELEGRAM_BOT_TOKEN في Settings → Secrets and variables → Actions لتبدأ القناة بالنشر التلقائي. هذه المهمة لم تفشل ولن ترسل أي رسائل حالياً."
@@ -98,9 +86,8 @@ jobs:
           SITE_URL: ${{ vars.SITE_URL }}
           STATE_FILE: .cache/telegram-state.json
           MODE_INPUT: ${{ inputs.mode || 'auto' }}
-          MAX_NEWS_INPUT: ${{ inputs.max_news || '3' }}
+          MAX_NEWS_INPUT: ${{ inputs.max_news || '4' }}
           ARTICLE_INPUT: ${{ inputs.article_slug || '' }}
-          DRY_INPUT: ${{ inputs.dry_run }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
           mkdir -p .cache
@@ -120,20 +107,16 @@ jobs:
           if [ -n "$ARTICLE_INPUT" ]; then
             ARGS=(--article="$ARTICLE_INPUT")
           fi
-          DRY_LOWER=$(printf "%s" "$DRY_INPUT" | tr '[:upper:]' '[:lower:]')
-          if [ "$DRY_LOWER" = "true" ]; then
-            ARGS+=(--dry-run)
-          fi
           node scripts/telegram-autopost.mjs "${ARGS[@]}"
 
       - name: قراءة الرسائل الحقيقية المنشورة في @SportNews2300 للتحقق (للتشغيل اليدوي الحقيقي فقط، قراءة فقط)
-        if: github.event_name == 'workflow_dispatch' && steps.check.outputs.dry != 'true'
+        if: github.event_name == 'workflow_dispatch'
         timeout-minutes: 2
         continue-on-error: true
         run: node scripts/verify-live-channel.mjs
 
       - name: حفظ الذاكرة المحدّثة لتستخدمها الجدولة القادمة (حتى لو نجح جزء من الدفعة قبل خطأ طارئ)
-        if: always() && steps.check.outputs.ready == 'true' && steps.check.outputs.dry != 'true'
+        if: always() && steps.check.outputs.ready == 'true'
         uses: actions/cache/save@v4
         with:
           path: .cache/telegram-state.json
