@@ -313,7 +313,8 @@ export async function fetchAllRssItems(sources = RSS_SOURCES, options = {}) {
 
 // في الصحف العامة (النهار والشروق) نشترط كلمة كروية صريحة في العنوان نفسه حتى لا تتسرب أخبار بلدية أو تبرعات أو مواضيع عامة
 const GENERAL_SOURCE_DOMAINS_RE = /ennaharonline\.com|echoroukonline\.com/i;
-const EXPLICIT_NON_FOOTBALL_TITLE_RE = /الفورمولا|سباق السيارات|التنس|مضرب|كرة اليد|كرة السلة|الملاكمة|كرة الطائرة|السباحة/;
+const EXPLICIT_NON_FOOTBALL_TITLE_RE = /الفورمولا|سباق السيارات|التنس|مضرب|كرة اليد|كرة السلة|الملاكمة|كرة الطائرة|السباحة|وزير الاتصال|وزارة الاتصال|الصحافة البيئية/;
+const DEATH_MEMORIAL_TITLE_RE = /وفاة|وفاه|تعزية|تعزّي|تعزي\s+(?:في|ل)|أداء واجب العزاء/;
 
 const RESULT_HEADLINE_RE = /هزم|يسقط|سقط|تعادل|سحق|اكتسح|يفوز|فاز|ثنائ|ثلاثي|رباعي|خماسي/;
 const GENERIC_MATCH_TOKENS = new Set(["دوري", "الدوري", "روشن", "كاس", "بطوله", "مباراه", "مباريات"]);
@@ -355,8 +356,9 @@ export function getEligibleNews(rawItems, state, nowMs) {
     if (state.failedBodyLinks && state.failedBodyLinks[item.canonicalLink]) continue;
 
     if (GENERAL_SOURCE_DOMAINS_RE.test(`${item.feedUrl || ""} ${item.link || ""}`)) {
-      if (!HARD_FOOTBALL_RE.test(item.title)) continue; // الصحف العامة لا يُقبل منها إلا عنوان فيه دليل كروي صريح (ليس مجرد إشارة في الملخص)
+      if (!HARD_FOOTBALL_RE.test(String(item.title || "").replace(/بوسليماني/g, " "))) continue; // الصحف العامة لا يُقبل منها إلا عنوان فيه دليل كروي صريح (وليس «بوسليماني» لبوسليماني وزير الاتصال!)
     }
+    if (DEATH_MEMORIAL_TITLE_RE.test(String(item.title || ""))) continue; // لا أخبار وفيات أو تعازٍ أبداً
     if (EXPLICIT_NON_FOOTBALL_TITLE_RE.test(item.title) && !/كرة قدم|كرة القدم/.test(item.title)) continue;
 
     const cls = classifyFootballItem(item);
