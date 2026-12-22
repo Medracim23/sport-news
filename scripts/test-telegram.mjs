@@ -1927,7 +1927,7 @@ await test("runVideoCoverage الكامل (بيانات اختبار بلا شب
   assert.ok(persistCount >= 1 && stAfterR1 !== JSON.stringify(defaultState()));
 });
 
-await test("الفيديوهات الحصرية تتنوع بالتدوير (ملخص ← مؤتمر ← أهداف مختارة ← تدريب) مع فاصل 3 ساعات افتراضي لا يزعج القناة", async () => {
+await test("الفيديوهات الحصرية تتنوع بالتدوير (ملخص ← مؤتمر ← أهداف مختارة ← تدريب) مع فاصل هادئ ~50–60 دقيقة لا يزعج القناة", async () => {
   const NOW0 = Date.parse("2026-12-20T20:00:00Z");
   const st = defaultState();
   const itemsMeta = {
@@ -1959,12 +1959,12 @@ await test("الفيديوهات الحصرية تتنوع بالتدوير (م�
   }
   assert.equal(new Set(seenKinds).size, 4, `أربعة أنواع مختلفة متتالية بلا رتابة: ${seenKinds.join(",")}`);
 
-  // جولة قريبة بعد 10 دقائق فقط من آخر فيديو حصري: الفاصل الافتراضي (3 ساعات) يمنع الإزعاج!
+  // جولة قريبة بعد 10 دقائق فقط من آخر فيديو حصري: الفاصل الافتراضي (~ساعة) يمنع الإزعاج!
   const rSoon = await runVideoCoverage({
     state: st, nowMs: tNow + 10 * 60000, chatId: "@SportNews2300", dryRun: false, persist: () => {},
     videoOptions: { skipGoals: true },
   });
-  assert.equal(rSoon.exclusiveVideosCount, 0, "لا فيديو حصري مبكر قبل مرور فاصل الـ3 ساعات!");
+  assert.equal(rSoon.exclusiveVideosCount, 0, "لا فيديو حصري مبكر قبل مرور فاصل الـ50 دقيقة!");
 });
 
 await test("ذاكرة الفيديوهات sentVideos ووقت آخر فيديو تُدمج ولا تضيع وpruneState يحذف ما مضى عليه 14 يوماً فقط", () => {
