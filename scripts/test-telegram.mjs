@@ -3528,5 +3528,64 @@ await test("تكامل المحرك مع الإعلانات الممولة: عن
   assert.equal(sentBodies.length, beforeSecondRunCount, "لم تصل أي رسالة تكرارية إضافية إلى القناة");
 });
 
+await test("الوضع التلقائي يحد من الرسائل المتتالية دون إبطاء جدولة النشر", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tg-auto-balanced-"));
+  const stateFile = path.join(dir, "state.json");
+  const base = NOW + 40 * 24 * 60 * 60 * 1000;
+  const makeItem = (title, link, at) => ({
+    title,
+    summary: "خبر رياضي واقعي للاختبار مع نص مختصر ومفيد.",
+    link,
+    canonicalLink: link,
+    timestamp: at - 60 * 1000,
+    categories: [],
+    imageUrl: "",
+  });
+  const originalFetch = globalThis.fetch;
+  let apiCalls = 0;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    assert.ok(u.includes("api.telegram.org"), `لا اتصال شبكي غير تيليجرام الوهمي: ${u}`);
+    apiCalls++;
+    return mockResp(200, { ok: true, result: { message_id: apiCalls } });
+  };
+  const common = {
+    mode: "auto",
+    maxNews: 3,
+    fetchBodies: false,
+    includeStatements: false,
+    skipMatchCoverage: true,
+    skipVideos: true,
+    skipGrowth: true,
+    skipOfficialLive: true,
+    skipAds: true,
+    stateFile,
+    chatId: "@SportNews2300",
+  };
+  try {
+    const first = await runAutopost({
+      ...common,
+      nowMs: base,
+      rssItems: [
+        makeItem("ريال مدريد يفوز على برشلونة في قمة الليغا", "https://example.com/balanced-1", base),
+        makeItem("هالاند يسجل هدفاً في مانشستر سيتي", "https://example.com/balanced-2", base),
+      ],
+    });
+    assert.equal(first.newsCount, 1, "حتى مع maxNews=3، auto ينشر خبراً واحداً فقط");
+    assert.equal(apiCalls, 1, "لا رسائل متتالية داخل الجولة");
+
+    const second = await runAutopost({
+      ...common,
+      nowMs: base + 5 * 60 * 1000,
+      rssItems: [makeItem("ليفربول يستعد لمواجهة تشيلسي", "https://example.com/balanced-3", base + 5 * 60 * 1000)],
+    });
+    assert.equal(second.newsCount, 1, "الجدولة تبقى نشطة ولا يوجد فاصل طويل يوقف النشر");
+    assert.equal(apiCalls, 2, "الجولة التالية تنشر خبراً جديداً دون انتظار 15 دقيقة");
+  } finally {
+    globalThis.fetch = originalFetch;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 fs.rmSync(tmpRoot, { recursive: true, force: true });
 console.log(`\n🎉 جميع الاختبارات (${passed}) نجحت بنجاح! أخبار القناة تُنشر مختصرة ومريحة في منشور واحد (القصيرة كاملة والطويلة ~450–700 حرف حقائق فقط بلا حشو ولا متابعة)، وتشكيلات وأحداث بلا تكرار، وفيديوهات أهداف ومقاطع كروية أصلية MP4 داخل القناة.`);

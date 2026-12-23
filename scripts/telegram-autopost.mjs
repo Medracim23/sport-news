@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
  * النشر التلقائي الدائم لقناة «Sport News» (@SportNews2300) — قناة أخبار ونتائج كرة القدم العالمية بلا توقف!
- * يعمل مجاناً عبر GitHub Actions ويراقب المصادر على مدار الساعة (كل 20 دقيقة في الجدولة، 24 ساعة طيلة السنة):
+ * يعمل مجاناً عبر GitHub Actions ويراقب المصادر على مدار الساعة حسب جدولة المشغّل:
  *   • أخبار الكرة العالمية (أوروبا، أبطال أوروبا، مبابي، هالاند، صلاح، ريال مدريد، برشلونة...).
  *   • نتائج المباريات العالمية والعربية والأفريقية فور ورودها في المصادر بالعربية.
  *   • سوق الانتقالات (الميركاتو) والصفقات والعقود الرسمية أولاً بأول.
  *   • مع نبضات من الكرة الجزائرية والأفريقية الحقيقية بنسبة متوازنة بلا طغيان محلي.
  *
  * ضمانات الجودة:
- * - لا سقف يومياً يوقف الأخبار: كل دورة تنشر ما تراكم من أخبار جديدة حقيقية (حتى عدة منشورات في الجولة مع فاصل زمني قصير).
+ * - في auto: خبر واحد لكل جولة مع استمرار الجدولة المنتظمة؛ الأوضاع اليدوية تحتفظ بصلاحياتها.
  * - لا يخترع مباراة ولا نتيجة ولا ساعة، ولا يملأ القناة بقوالب فارغة: إن لم يوجد خبر جديد ينتظر الدورة القادمة بهدوء.
  * - لا ينشر السياسة أو «مخطط أمني» أو الوفيات والحوادث أو كرة اليد أو الملاكمة، ولا يقبل عناوين غير عربية.
  * - يتذكر الروابط والعناوين التي أُرسلت فلا يكرر نفس الخبر حتى لو نشرته أكثر من صحيفة.
@@ -85,7 +85,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const NEWS_MAX_AGE_HOURS = 12; // أخبار الساعات الأخيرة فقط (لا نشر لأخبار أمس القديمة وكأنها عاجلة!)
 export const NEWS_MEMORY_DAYS = 14; // تذكر الروابط المنشورة 14 يوماً يكفي جداً لمنع أي تكرار في قناة أخبار
 const MAX_TITLES_MEMORY = 2500; // ذاكرة عناوين واسعة تكفي لشهور من الأخبار اليومية دون تكرار
-export const DEFAULT_AUTO_NEWS_PER_RUN = 4; // حتى 4 أخبار متكاملة المتن في كل جولة مجدولة كل 10 دقائق (حسب المتوفر فعلياً)
+export const DEFAULT_AUTO_NEWS_PER_RUN = 1; // خبر واحد في الجولة التلقائية مع الحفاظ على جدولة النشر المنتظمة
 export const DEFAULT_MANUAL_NEWS_PER_RUN = 3; // حتى 3 أخبار جديدة عند تشغيل mode=news يدوياً ما لم يُحدد العدد
 export const NEWS_POST_GAP_MS = 4000; // فاصل 4 ثوانٍ بين منشور وآخر داخل الدفعة الواحدة (أسرع وأبعد عن حدود تيليجرام)
 export const EVERGREEN_COOLDOWN_DAYS = 21; // المقالات الدائمة تُعاد مشاركتها كل 21 يوماً فقط على الأكثر
@@ -1117,7 +1117,9 @@ export async function runAutopost(options = {}) {
   const maxNewsRaw = Number(
     options.maxNews ?? (mode === "auto" ? DEFAULT_AUTO_NEWS_PER_RUN : DEFAULT_MANUAL_NEWS_PER_RUN)
   );
-  const maxNews = Number.isFinite(maxNewsRaw) ? Math.max(1, Math.min(15, maxNewsRaw)) : DEFAULT_MANUAL_NEWS_PER_RUN;
+  const requestedMaxNews = Number.isFinite(maxNewsRaw) ? Math.max(1, Math.min(15, maxNewsRaw)) : DEFAULT_MANUAL_NEWS_PER_RUN;
+  // في auto نمنع الرسائل المتتالية دون إبطاء الجدولة: خبر واحد لكل جولة، حتى لو مرّر المشغّل --max-news=4.
+  const maxNews = mode === "auto" && !forceSlug ? 1 : requestedMaxNews;
 
   const isManualOnly = Boolean(forceSlug) || mode === "tip" || mode === "article" || mode === "ad";
   const isNewsFlow = !isManualOnly && (mode === "auto" || mode === "news" || mode === "matches" || mode === "live");
