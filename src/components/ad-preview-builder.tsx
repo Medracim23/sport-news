@@ -14,7 +14,7 @@ export function AdPreviewBuilder({ whatsappNumber, email }: { whatsappNumber: st
   const usableEmail = email && email !== "contact@example.com" ? email : "";
   const [businessName, setBusinessName] = useState("محل النجم للأدوات الرياضية");
   const [offerText, setOfferText] = useState("أحذية تورف أصلية بخصم خاص لزبائن «المدرج» — توصيل لباب الملعب!");
-  const [packageId, setPackageId] = useState(adPackages[1].id);
+  const [packageId, setPackageId] = useState(adPackages[0].id);
   const [colorId, setColorId] = useState(paletteOptions[0].id);
   const [copied, setCopied] = useState(false);
 
@@ -26,7 +26,7 @@ export function AdPreviewBuilder({ whatsappNumber, email }: { whatsappNumber: st
     "السلام عليكم فريق «المدرج» 👋",
     "أريد الاستفسار وحجز رعاية إعلانية:",
     `• النشاط التجاري: ${businessName || "محلي التجاري"}`,
-    `• الباقة المطلوبة: ${chosenPackage.name} (${chosenPackage.price} لمدة 30 يوماً)`,
+    `• الباقة المطلوبة: ${chosenPackage.name} (${chosenPackage.price} — ${chosenPackage.period})`,
     `• العرض الذي أود الترويج له: ${offerText}`,
     "أرجو إرسال تفاصيل المساحات المتوفرة حالياً.",
   ].join("\n");
@@ -179,7 +179,7 @@ export function AdPreviewBuilder({ whatsappNumber, email }: { whatsappNumber: st
             </button>
           </div>
           <p className="mt-2 text-[11px] text-slate-500">
-            هذا النموذج توضيحي لتصميم الإعلان فقط؛ بعد التواصل نتفق معك على المقاس النهائي وكيفية وصول الزوار إلى متجرك أو رقم هاتفك.
+            هذا النموذج توضيحي لتصميم الإعلان فقط. يمكنك نسخ نص الطلب وإرساله عبر واتساب أو بريدك؛ وبعد التواصل نتفق على المقاس النهائي وكيفية وصول الزوار إلى متجرك.
           </p>
         </div>
       </div>
